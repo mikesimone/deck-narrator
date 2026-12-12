@@ -1,0 +1,30 @@
+# Make sure Mike hears about every new issue, whatever his watch settings are.
+# GitHub always emails and pushes a notification to the person an issue is assigned to,
+# so each issue opened by someone else is assigned to the repo owner.
+name: New issue alert
+
+on:
+  issues:
+    types: [opened, reopened]
+  # Manual run for testing: assigns the given issue number.
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to assign
+        required: true
+
+permissions:
+  issues: write
+
+jobs:
+  assign-owner:
+    if: github.event_name == 'workflow_dispatch' || github.event.issue.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assign the issue to the repo owner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          OWNER: ${{ github.repository_owner }}
+        run: gh api -X POST "repos/$REPO/issues/$NUMBER/assignees" -f "assignees[]=$OWNER" --jq '.assignees[].login'
