@@ -68,7 +68,7 @@ jobs:
   # Apple Silicon. From source for now (Homebrew ffmpeg and LibreOffice); the runners
   # have no Metal GPU, so the suite runs on the CPU.
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 150
     env:
       # Keynote automation needs a person to allow it once, so CI draws with LibreOffice.
