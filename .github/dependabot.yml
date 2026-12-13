@@ -1,0 +1,33 @@
+# Dependabot opens a few grouped PRs instead of one PR per package.
+# Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+version: 2
+updates:
+  - package-ecosystem: 'pip'
+    directories: ['/', '/voice-training']
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'America/Los_Angeles'
+    open-pull-requests-limit: 5
+    groups:
+      # Security fixes, all in one PR.
+      pip-security:
+        applies-to: security-updates
+        patterns: ['*']
+      # Routine minor/patch bumps, all in one PR.
+      pip-minor-and-patch:
+        applies-to: version-updates
+        update-types: ['minor', 'patch']
+      # Major versions can change TTS output or break the build; look before merging.
+      pip-major:
+        applies-to: version-updates
+        update-types: ['major']
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'monthly'
+    groups:
+      actions:
+        patterns: ['*']
