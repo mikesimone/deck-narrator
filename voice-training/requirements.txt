@@ -11,6 +11,6 @@ jiwer==4.0.0
 pyworld==0.3.5
 speechbrain==1.1.2
 safetensors>=0.5
-bitsandbytes>=0.45
+bitsandbytes>=0.50.2
 cmudict==1.1.3
 imageio-ffmpeg>=0.5
