@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-kokoro-82m-v1
@@ -53,8 +53,8 @@ jobs:
     env:
       DECK_NARRATOR_TORCH_BACKEND: cpu
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-kokoro-82m-v1
@@ -74,8 +74,8 @@ jobs:
       # Keynote automation needs a person to allow it once, so CI draws with LibreOffice.
       DECK_NARRATOR_RENDERER: libreoffice
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-kokoro-82m-v1-mac
@@ -137,7 +137,7 @@ jobs:
           cp packaging/MAC-README.txt "dmg/Read me first.txt"
           hdiutil create -volname "Deck Narrator" -srcfolder dmg -ov -format UDZO "deck-narrator-$VERSION-mac-arm64.dmg"
           ls -l "deck-narrator-$VERSION-mac-arm64.dmg"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deck-narrator-mac
           path: deck-narrator-${{ env.VERSION }}-mac-arm64.dmg
@@ -158,8 +158,8 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: ~\.cache\huggingface
           key: hf-kokoro-82m-v1-win
@@ -224,7 +224,7 @@ jobs:
           if ($LASTEXITCODE) { throw "own voice check failed" }
       - name: Zip
         run: 7z a -tzip -mx=5 deck-narrator-windows-x64.zip .\dist\deck-narrator
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deck-narrator-windows-x64
           path: deck-narrator-windows-x64.zip
@@ -309,12 +309,12 @@ jobs:
           if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Deck Narrator.lnk") { throw "Start menu entry left behind" }
           $path = [Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($path -like "*Deck Narrator*") { throw "PATH entry left behind" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deck-narrator-msi
           path: deck-narrator-${{ env.VERSION }}-x64.msi
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gui-screenshots-and-logs
