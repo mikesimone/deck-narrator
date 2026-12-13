@@ -174,7 +174,7 @@ Non-16:9 decks (4:3, say) are letterboxed with black bars, never stretched.
 | Fonts | apt `fonts-dejavu`, `fonts-liberation`, `fonts-crosextra-carlito`, `fonts-crosextra-caladea` | (Windows has its own) | Metric-compatible stand-ins for Calibri, Cambria, Arial and Times, so text wraps as it does in PowerPoint |
 | Microsoft core fonts | `--ms-fonts`: apt `ttf-mscorefonts-installer`, accepting its EULA | (built in) | Real Georgia, Arial, Verdana and Times. Without them a Georgia title, for example, falls back to DejaVu Serif |
 | [uv](https://docs.astral.sh/uv/) | if missing | if missing | Creates the venv and installs Python packages |
-| `.venv/` (Python 3.12, gitignored) | yes | yes | torch first, from PyTorch's index: the CUDA 12.8 build if `nvidia-smi` works (RTX 50-series cards need cu128 or newer), else the CPU build. Then `requirements.txt`: kokoro, misaki, python-pptx, pypdfium2, soundfile, numpy, `en_core_web_sm` |
+| `.venv/` (Python 3.12, gitignored) | yes | yes | `requirements.txt`: onnxruntime, misaki (and its English parts, without PyTorch), python-pptx, pypdfium2, soundfile, numpy, `en_core_web_sm`. No PyTorch: your own voice installs its own, separately |
 | On PATH | `~/.local/bin/deck-narrator` symlink | `-AddToPath`: this folder on your user PATH | So `deck-narrator` works from anywhere |
 | Kokoro-82M model + default voice | `~/.cache/huggingface` | `%USERPROFILE%\.cache\huggingface` | Pre-fetched so the first run doesn't stall |
 
@@ -207,7 +207,7 @@ Environment variables, all optional:
 | `DECK_NARRATOR_OWN_VOICE_HOME` | Where Chatterbox's Python, model and installer go (default: `chatterbox` in the per-user data folder, `%LOCALAPPDATA%\deck-narrator` or `~/.local/share/deck-narrator`) |
 | `DECK_NARRATOR_MY_VOICES` | Where your own voices go (default: `my-voices` in the same data folder) |
 | `DECK_NARRATOR_TORCH_BACKEND` | Which PyTorch `--install-own-voice` installs (`cpu`, `cu128`, ...), instead of CUDA 12.8 when `nvidia-smi` finds a GPU, else CPU |
-| `DECK_NARRATOR_MODEL_DIR` | A folder holding `config.json`, `kokoro-v1_0.pth` and `voices/*.pt`, used instead of downloading. Without it, a `model/` folder next to the program is used if there is one (the Windows installer puts one there); otherwise the HuggingFace download and cache. `packaging/fetch_model.py DEST` makes such a folder |
+| `DECK_NARRATOR_MODEL_DIR` | A folder holding `config.json`, `kokoro-v1.0.onnx` and `voices/*.pt`, used instead of downloading. Without it, a `model/` folder next to the program is used if there is one (the Windows installer and the Mac app put one there); otherwise the settings and voices come from HuggingFace's download cache and the ONNX model is downloaded once (SHA-256 checked) into the per-user data folder, `model/` (`DECK_NARRATOR_MODEL_CACHE` overrides). `packaging/fetch_model.py DEST` makes such a folder |
 
 If a deck uses a font that isn't installed, LibreOffice substitutes another one without
 warning. On Linux, check with `fc-match "Font Name"`, and install the font into
@@ -215,14 +215,15 @@ warning. On Linux, check with `fc-match "Font Name"`, and install the font into
 
 ## GPU or CPU
 
-`--device auto` (the default) uses an NVIDIA GPU when PyTorch can see one, and the CPU
-otherwise. Kokoro is small (82M parameters), so the CPU is perfectly usable: a 3:43 deck
-took about 40 seconds on an 8-core desktop CPU, against about 25 on an RTX 5060 Ti. Most
-of the time goes to LibreOffice and encoding either way.
+The built-in voices run on ONNX Runtime, on the processor. Kokoro is small (82M
+parameters), so that's quick: about as fast as the GPU was in earlier versions for a
+typical deck, and most of the time goes to drawing the slides and encoding anyway. It uses
+about 0.5 GB of memory while speaking. If ONNX Runtime with CUDA is installed
+(`onnxruntime-gpu`, source installs only), `--device auto` or `cuda` uses the NVIDIA GPU
+for them too.
 
-On the GPU it uses about **0.7 GB of VRAM**, only while a run is going, and releases it
-when the process exits. If the GPU is busy with something more important, `--device cpu`
-leaves it alone.
+`--device` matters most for [your own voice](OWN-VOICE.md): Chatterbox runs in its own
+Python with its own PyTorch, on an NVIDIA GPU (`cuda`), Apple Silicon (`mps`) or the CPU.
 
 The Windows standalone zip is a CPU build, so it works on any machine; install from source
 for GPU speed.
@@ -347,7 +348,7 @@ The test outputs (`test/*-deck.pptx`, `test/*-deck.mp4`) are gitignored.
 | `gui.py` | The GUI (tkinter): builds the command line from the form and runs it |
 | `deck-narrator-gui`, `deck-narrator-gui.cmd` | GUI wrappers for Linux and Windows |
 | `setup.sh`, `setup.ps1` | Install everything, on Linux and Windows |
-| `requirements.txt` | Python deps (torch is installed separately, from PyTorch's index) |
+| `requirements.txt` | Python deps (no PyTorch: the built-in voices run on ONNX Runtime) |
 | `packaging/` | The PyInstaller spec (both programs), the icon and logo (`make_art.py` draws them and the installer images, in the brand colors), `fetch_model.py` (bundles the voices), `prerender_samples.py` (records the default sample in every English voice), `install-dependencies.ps1`/`.cmd` (the minimal LibreOffice install), what goes in the zip besides the programs, `installer/` (the WiX source, license page and banner images for the MSI), and `winget/`, `chocolatey/` and `publish-packages.ps1` (the winget and Chocolatey packages, built and submitted after each release) |
 | `.github/workflows/ci.yml` | Tests on Linux, macOS and Windows, builds the zip, the MSI and the Mac `.dmg`, tests the installed MSI and the Mac app, attaches them to releases |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md` | MIT for this code; what the zip and installer bundle and under which licenses |
@@ -370,7 +371,9 @@ deck-narrator collects no data and sends nothing about you or your decks
 anywhere; decks, notes and videos never leave your computer. It connects to the internet
 only for these, and nothing else:
 
-- **HuggingFace** (huggingface.co), to download the Kokoro voice model and voices, and,
+- **HuggingFace** (huggingface.co) and **GitHub** (github.com), to download the Kokoro
+  voice model and voices where they aren't bundled (the installer and the Mac app have
+  them), and, from HuggingFace,
   when **Check for new voices** is on (the GUI's default, at most once a day) or
   `--update-voices` is run, to list the voices available. Turn the check off in
   **Settings**.

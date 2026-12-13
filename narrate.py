@@ -2,7 +2,7 @@
 """deck-narrator: turn a .pptx with speaker notes into a voice-narrated MP4.
 
 Pipeline: python-pptx notes -> LibreOffice PDF -> pypdfium2 PNGs ->
-Kokoro-82M (or, for your own voice, Chatterbox) narration -> ffmpeg (H.264 + AAC, yuv420p, loudness-normalized).
+Kokoro-82M on ONNX Runtime (or, for your own voice, Chatterbox) narration -> ffmpeg (H.264 + AAC, yuv420p, loudness-normalized).
 Runs on Linux and Windows.
 
 Speaker notes are a script: [click] advances the slide's animation builds,
@@ -23,16 +23,19 @@ from pathlib import Path
 
 import builds as anim
 
-# Kokoro uses a few ops Apple's Metal backend lacks; let torch run those on the CPU
-# instead of failing. Must be set before torch is imported.
-if sys.platform == "darwin":
-    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
-
-VERSION = "1.3.4"
+VERSION = "1.4.0"
 SAMPLE_RATE = 24000          # Kokoro's native output rate
 FPS = 30
 WIDTH, HEIGHT = 1920, 1080
-REPO_ID = "hexgrad/Kokoro-82M"
+REPO_ID = "hexgrad/Kokoro-82M"           # config.json (the phoneme vocabulary) and the voices
+# The same Kokoro-82M v1.0 model, exported to ONNX at full precision by the kokoro-onnx
+# project, so it runs on ONNX Runtime instead of PyTorch (a far smaller install).
+ONNX_MODEL = "kokoro-v1.0.onnx"
+ONNX_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
+ONNX_SHA256 = "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+ENGINE = "kokoro-onnx-v1.0"              # part of each sample's cache key
+MAX_PHONEMES = 510                       # Kokoro's context is 512 tokens, two of them padding
+ESPEAK_LANGS = {"e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br"}
 DEFAULT_VOICE = "af_heart"
 CHUNK_CHARS = 350            # max characters per TTS call; split at sentence ends
 OWN_CHUNK_CHARS = 200        # the same for your own voice: Chatterbox stays steadier on short chunks
@@ -117,7 +120,8 @@ def build_parser():
     p.add_argument("--pronunciations", metavar="FILE", help="word=replacement file applied to notes before TTS "
                    "(default: your personal dictionary, if you have one; see --add-word)")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto",
-                   help="where Kokoro runs (default: auto = NVIDIA cuda, else Apple Silicon mps, else cpu)")
+                   help="where the voices run (default: auto). The built-in voices use the processor, or an NVIDIA "
+                        "GPU where ONNX Runtime has CUDA; your own voice uses cuda, mps (Apple Silicon) or cpu")
     p.add_argument("--renderer", choices=["auto", "powerpoint", "keynote", "libreoffice"], default="auto",
                    help="what draws the slides (default: auto = PowerPoint if it's installed, else LibreOffice)")
     p.add_argument("--show-phonemes", action="store_true", help="print each selected slide's script as phonemes, with voices and clicks, and exit (no video)")
@@ -777,16 +781,124 @@ def split_sentences(text, limit=CHUNK_CHARS):
 
 def local_model_dir():
     """A bundled copy of the model and voices, so nothing is downloaded: the folder in
-    DECK_NARRATOR_MODEL_DIR, else model/ next to the program (the Windows installer puts
-    one there). It needs config.json, kokoro-v1_0.pth and voices/*.pt. None = use the
-    HuggingFace download and cache, as before."""
+    DECK_NARRATOR_MODEL_DIR, else model/ next to the program (the installers put one
+    there). It needs config.json, kokoro-v1.0.onnx and voices/*.pt. None = download them
+    on first use (see model_files)."""
     env = os.environ.get("DECK_NARRATOR_MODEL_DIR")
     for d in ([Path(env)] if env else []) + [app_dir() / "model"]:
-        if (d / "config.json").is_file() and (d / "kokoro-v1_0.pth").is_file():
+        if (d / "config.json").is_file() and (d / ONNX_MODEL).is_file():
             return d
     if env:
-        raise Fail(f"DECK_NARRATOR_MODEL_DIR={env} has no config.json and kokoro-v1_0.pth")
+        raise Fail(f"DECK_NARRATOR_MODEL_DIR={env} has no config.json and {ONNX_MODEL}")
     return None
+
+
+def model_cache_dir():
+    """Where a source install or the zip keeps the downloaded ONNX model."""
+    env = os.environ.get("DECK_NARRATOR_MODEL_CACHE")
+    return Path(env) if env else data_home() / "model"
+
+
+def fetch_onnx(dest_dir):
+    """The ONNX model in dest_dir, downloaded (and its SHA-256 checked) if it isn't there yet."""
+    dest = Path(dest_dir) / ONNX_MODEL
+    ok = dest.with_name(dest.name + ".sha256")
+    if dest.is_file() and ok.is_file() and ok.read_text().strip() == ONNX_SHA256:
+        return dest
+    if dest.is_file() and sha256_file(dest) == ONNX_SHA256:
+        ok.write_text(ONNX_SHA256)
+        return dest
+    if os.environ.get("HF_HUB_OFFLINE") == "1":
+        raise Fail(f"the voice model ({ONNX_MODEL}) isn't on this machine yet and downloads are switched off (HF_HUB_OFFLINE=1)")
+    import hashlib
+    import urllib.request
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    log(f"Downloading the voice model ({ONNX_MODEL}, about 330 MB), once, into {dest.parent}...")
+    h = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(ONNX_URL, timeout=60) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            done, shown = 0, -1
+            for block in iter(lambda: r.read(1 << 20), b""):
+                f.write(block)
+                h.update(block)
+                done += len(block)
+                pct = done * 100 // total if total else -1
+                if pct >= 0 and pct // 10 != shown:
+                    shown = pct // 10
+                    log(f"  {pct}%")
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        raise Fail(f"could not download the voice model from {ONNX_URL}: {type(e).__name__}: {e}\nCheck network access.")
+    if h.hexdigest() != ONNX_SHA256:
+        part.unlink(missing_ok=True)
+        raise Fail(f"the downloaded voice model is damaged (SHA-256 {h.hexdigest()}, expected {ONNX_SHA256}); try again")
+    part.replace(dest)
+    ok.write_text(ONNX_SHA256)
+    return dest
+
+
+def model_files():
+    """(config.json, the ONNX model): the bundled copy, else downloaded once and kept."""
+    local = local_model_dir()
+    if local:
+        return local / "config.json", local / ONNX_MODEL
+    try:
+        from huggingface_hub import hf_hub_download
+        config = Path(hf_hub_download(REPO_ID, "config.json"))
+    except Exception as e:
+        raise Fail(f"could not get the Kokoro model's settings from HuggingFace ({REPO_ID}): "
+                   f"{type(e).__name__}: {e}\nCheck network access.")
+    return config, fetch_onnx(model_cache_dir())
+
+
+def read_voice(path):
+    """A Kokoro voice (a 510 x 1 x 256 table of style vectors) as a numpy array, from the
+    .pt file HuggingFace publishes, without PyTorch: a .pt is a zip holding a pickle that
+    points at raw arrays. Only the few names a saved tensor uses may be unpickled."""
+    import collections
+    import io
+    import pickle
+    import zipfile
+    import numpy as np
+    path = Path(path)
+    if path.suffix == ".npy":
+        return np.load(path).astype(np.float32)
+    kinds = {"FloatStorage": np.float32, "HalfStorage": np.float16, "DoubleStorage": np.float64,
+             "BFloat16Storage": None}
+    with zipfile.ZipFile(path) as z:
+        pkl = next((n for n in z.namelist() if n.endswith("data.pkl")), None)
+        if pkl is None:
+            raise ValueError(f"{path.name} isn't a saved voice")
+        prefix = pkl[:-len("data.pkl")]
+
+        def rebuild(storage, offset, size, stride, *_):
+            item = storage.itemsize
+            return np.lib.stride_tricks.as_strided(storage[offset:], shape=tuple(size),
+                                                   strides=tuple(st * item for st in stride)).copy()
+
+        class Reader(pickle.Unpickler):
+            def find_class(self, module, name):
+                if (module, name) == ("torch._utils", "_rebuild_tensor_v2"):
+                    return rebuild
+                if module == "torch" and name in kinds:
+                    return name
+                if (module, name) == ("collections", "OrderedDict"):
+                    return collections.OrderedDict
+                raise pickle.UnpicklingError(f"{path.name}: unexpected {module}.{name}")
+
+            def persistent_load(self, pid):
+                _, kind, key, _, _ = pid
+                if kinds.get(kind) is None:
+                    raise pickle.UnpicklingError(f"{path.name}: unsupported {kind}")
+                return np.frombuffer(z.read(f"{prefix}data/{key}"), dtype=kinds[kind])
+
+        pack = Reader(io.BytesIO(z.read(pkl))).load()
+    pack = np.asarray(pack, dtype=np.float32)
+    if pack.ndim != 3 or pack.shape[1:] != (1, 256):
+        raise ValueError(f"{path.name}: unexpected voice shape {pack.shape}")
+    return pack
 
 
 def user_voice_dir():
@@ -818,6 +930,15 @@ def voice_ref(voice):
     (downloaded from HuggingFace)."""
     p = local_voice_files().get(voice)
     return str(p) if p else voice
+
+
+def voice_file(voice):
+    """The voice's .pt file: on this machine, else downloaded from HuggingFace (and cached)."""
+    ref = voice_ref(voice)
+    if ref != voice:
+        return Path(ref)
+    from huggingface_hub import hf_hub_download
+    return Path(hf_hub_download(REPO_ID, f"voices/{voice}.pt"))
 
 
 def sha256_file(path):
@@ -879,28 +1000,124 @@ def available_voices():
     return sorted(own_voices()) + sorted(v for v in names if is_kokoro_name(v))
 
 
-def mps_available(torch):
-    """Apple Silicon's GPU (Metal), as torch sees it."""
-    return getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available()
-
-
 def resolve_device(choice):
-    """Where Kokoro runs. Your own voice decides for itself, in Chatterbox's own Python."""
-    import torch
-    if choice == "cuda" and not torch.cuda.is_available():
-        if getattr(sys, "frozen", False):       # the installer and zip bundle a CPU-only torch
-            log("Note: the built-in voices run on the processor in this build; --device cuda applies to your own voice.")
-            return "cpu"
-        raise Fail("--device cuda requested but CUDA is not available to torch")
-    if choice == "mps" and not mps_available(torch):
-        raise Fail("--device mps requested but Apple's Metal GPU is not available to torch")
-    if choice == "auto":
-        return "cuda" if torch.cuda.is_available() else "mps" if mps_available(torch) else "cpu"
-    return choice
+    """Where Kokoro runs: ONNX Runtime's providers for the --device choice, as
+    (name, providers). Your own voice decides for itself, in Chatterbox's own Python."""
+    import onnxruntime as ort
+    cuda = "CUDAExecutionProvider" in ort.get_available_providers()
+    if choice == "cuda" and not cuda:
+        log("Note: the built-in voices run on the processor here (ONNX Runtime has no CUDA); --device cuda applies to your own voice.")
+    elif choice == "mps":
+        log("Note: the built-in voices run on the processor; --device mps applies to your own voice.")
+    if choice in ("auto", "cuda") and cuda:
+        return "cuda", ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    return "cpu", ["CPUExecutionProvider"]
+
+
+class Kokoro:
+    """Kokoro-82M on ONNX Runtime: phonemes plus a voice's style -> 24 kHz audio."""
+
+    def __init__(self, providers):
+        import onnxruntime as ort
+        config, onnx = model_files()
+        self.vocab = json.loads(config.read_text(encoding="utf-8"))["vocab"]
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 3
+        self.session = ort.InferenceSession(str(onnx), opts, providers=providers)
+        self.inputs = {i.name: i.type for i in self.session.get_inputs()}
+        self.ids_name = "input_ids" if "input_ids" in self.inputs else "tokens"
+
+    def __call__(self, ps, pack, speed):
+        import numpy as np
+        ids = [self.vocab[c] for c in ps if c in self.vocab][:MAX_PHONEMES]
+        if not ids:
+            return np.zeros(0, dtype=np.float32)
+        feed = {
+            self.ids_name: np.array([[0, *ids, 0]], dtype=np.int64),
+            "style": np.asarray(pack[min(len(ps), len(pack)) - 1], dtype=np.float32).reshape(1, -1),
+            "speed": np.array([speed], dtype=np.int32 if "int" in self.inputs.get("speed", "") else np.float32),
+        }
+        return np.asarray(self.session.run(None, feed)[0], dtype=np.float32).reshape(-1)
+
+
+class Phonemizer:
+    """Text -> Kokoro phonemes for one language, in pieces short enough for the model,
+    the way the kokoro package's KPipeline does it (misaki for English, with espeak for
+    words it doesn't know; espeak for the other languages)."""
+
+    def __init__(self, lang):
+        self.lang = lang
+        if lang in "ab":
+            from misaki import en, espeak
+            try:
+                fallback = espeak.EspeakFallback(british=lang == "b")
+            except Exception:
+                fallback = None             # unknown words are skipped, as kokoro does
+            self.g2p = en.G2P(trf=False, british=lang == "b", fallback=fallback, unk="")
+        elif lang == "j":
+            from misaki import ja
+            self.g2p = ja.JAG2P()
+        elif lang == "z":
+            from misaki import zh
+            self.g2p = zh.ZHG2P(version=None)
+        else:
+            from misaki import espeak
+            self.g2p = espeak.EspeakG2P(language=ESPEAK_LANGS[lang])
+
+    def __call__(self, text):
+        """Phoneme strings for text, each at most MAX_PHONEMES long."""
+        if self.lang not in "ab":
+            ps, _ = self.g2p(text)
+            if ps:
+                yield ps[:MAX_PHONEMES]
+            return
+        _, tokens = self.g2p(text)
+        for ps in en_chunks(tokens):
+            if ps:
+                yield ps[:MAX_PHONEMES]
+
+
+def tokens_to_ps(tokens):
+    return "".join(t.phonemes + (" " if t.whitespace else "") for t in tokens).strip()
+
+
+def waterfall_last(tokens, next_count, waterfall=("!.?…", ":;", ",—"), bumps=(")", "”")):
+    """Where to cut a too-long run of tokens: after the last sentence end, else clause
+    break, else comma, that leaves the rest short enough (kokoro's KPipeline rule)."""
+    for w in waterfall:
+        z = next((i for i, t in reversed(list(enumerate(tokens))) if t.phonemes in set(w)), None)
+        if z is None:
+            continue
+        z += 1
+        if z < len(tokens) and tokens[z].phonemes in bumps:
+            z += 1
+        if next_count - len(tokens_to_ps(tokens[:z])) <= MAX_PHONEMES:
+            return z
+    return len(tokens)
+
+
+def en_chunks(tokens):
+    """misaki's tokens -> phoneme strings of at most MAX_PHONEMES (kokoro's en_tokenize)."""
+    tks, pcount = [], 0
+    for t in tokens:
+        t.phonemes = "" if t.phonemes is None else t.phonemes
+        next_ps = t.phonemes + (" " if t.whitespace else "")
+        next_pcount = pcount + len(next_ps.rstrip())
+        if next_pcount > MAX_PHONEMES:
+            z = waterfall_last(tks, next_pcount)
+            yield tokens_to_ps(tks[:z])
+            tks = tks[z:]
+            pcount = len(tokens_to_ps(tks))
+            if not tks:
+                next_ps = next_ps.lstrip()
+        tks.append(t)
+        pcount += len(next_ps)
+    if tks:
+        yield tokens_to_ps(tks)
 
 
 class TTS:
-    """One Kokoro model, shared by a phonemizer pipeline per language (American and British
+    """One Kokoro model, shared by a phonemizer per language (American and British
     English need different ones), voices loaded on demand; plus your own voices, spoken by
     Chatterbox. Each engine starts the first time one of its voices is used."""
 
@@ -908,7 +1125,8 @@ class TTS:
         self.choice = device            # as asked: auto, cuda, mps or cpu
         self._device = None
         self.model = None
-        self.pipes = {}
+        self.phonemizers = {}
+        self.packs = {}
         self.own = None
         self.speed_noted = False
         self.floor = None               # set from your own voice's clips when it closes
@@ -918,7 +1136,7 @@ class TTS:
 
     @property
     def device(self):
-        """Kokoro's device, worked out (with deck-narrator's own torch) when first needed."""
+        """Kokoro's (name, ONNX Runtime providers), worked out when first needed."""
         if self._device is None:
             self._device = resolve_device(self.choice)
         return self._device
@@ -926,23 +1144,19 @@ class TTS:
     def kokoro(self):
         if self.model is not None:
             return self.model
-        import warnings
-        warnings.filterwarnings("ignore")
         try:
-            from kokoro import KModel
+            import onnxruntime  # noqa: F401
         except ImportError as e:
-            raise Fail(f"kokoro isn't installed in this Python ({sys.executable}): {e}. Run setup.sh.")
+            raise Fail(f"onnxruntime isn't installed in this Python ({sys.executable}): {e}. Run setup.sh.")
+        name, providers = self.device
         local = local_model_dir()
-        log(f"Loading Kokoro-82M on {self.device}{f' from {local}' if local else ''}...")
+        log(f"Loading Kokoro-82M on {name}{f' from {local}' if local else ''}...")
         try:
-            if local:
-                self.model = KModel(repo_id=REPO_ID, config=str(local / "config.json"),
-                                    model=str(local / "kokoro-v1_0.pth")).to(self.device).eval()
-            else:
-                self.model = KModel(repo_id=REPO_ID).to(self.device).eval()
+            self.model = Kokoro(providers)
+        except Fail:
+            raise
         except Exception as e:
-            raise Fail(f"could not load the Kokoro model from HuggingFace ({REPO_ID}): "
-                       f"{type(e).__name__}: {e}\nCheck network access.")
+            raise Fail(f"could not load the Kokoro model: {type(e).__name__}: {e}")
         return self.model
 
     def pipe(self, voice, where="--voice"):
@@ -953,19 +1167,23 @@ class TTS:
                 self.own = OwnVoice(self.choice)   # Chatterbox's torch decides, not ours
             self.own.load(voice)
             return None
-        from kokoro import KPipeline
         lang = voice[0]
         try:
-            if lang not in self.pipes:
-                self.pipes[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=self.kokoro())
-            self.pipes[lang].load_voice(voice_ref(voice))
+            if lang not in self.phonemizers:
+                import warnings
+                warnings.filterwarnings("ignore")
+                self.phonemizers[lang] = Phonemizer(lang)
         except ModuleNotFoundError as e:
             raise Fail(f"{where}: voice {voice!r} ({LANG_NAMES[lang]}) needs an extra package that isn't installed: "
                        f"{e}. English voices (a*/b*) work out of the box.")
-        except Exception as e:
-            raise Fail(f"{where}: could not load voice {voice!r} from HuggingFace ({REPO_ID}): "
-                       f"{type(e).__name__}: {e}\nCheck network access, or run --list-voices to check the name.")
-        return self.pipes[lang]
+        if voice not in self.packs:
+            try:
+                self.packs[voice] = read_voice(voice_file(voice))
+            except Exception as e:
+                raise Fail(f"{where}: could not load voice {voice!r} from HuggingFace ({REPO_ID}): "
+                           f"{type(e).__name__}: {e}\nCheck network access, or run --list-voices to check the name.")
+        self.kokoro()
+        return self.phonemizers[lang]
 
     def synthesize(self, voice, text, speed):
         import numpy as np
@@ -981,10 +1199,8 @@ class TTS:
                 parts = [self.own.say(voice, chunk)]
                 self.own_progress(time.time() - t0)
             else:
-                parts = []
-                for result in pipe(chunk, voice=voice_ref(voice), speed=speed, split_pattern=None):
-                    if result.audio is not None:
-                        parts.append(result.audio.detach().cpu().numpy().astype(np.float32))
+                parts = [self.model(ps, self.packs[voice], speed) for ps in pipe(chunk)]
+                parts = [p for p in parts if len(p)]
             if not parts or not sum(len(p) for p in parts):
                 raise Fail(f"{'Chatterbox' if pipe is None else 'Kokoro'} produced no audio for: {chunk[:80]!r}")
             if out:
@@ -1790,9 +2006,8 @@ def g2p_for(lang):
     if lang not in G2PS:
         import warnings
         warnings.filterwarnings("ignore")
-        from kokoro import KPipeline
         try:
-            g2p = KPipeline(lang_code=lang, repo_id=REPO_ID, model=False).g2p
+            g2p = Phonemizer(lang).g2p
         except ModuleNotFoundError as e:
             raise Fail(f"{LANG_NAMES[lang]} needs an extra package that isn't installed: {e}")
         hits = []
@@ -2057,7 +2272,7 @@ def sample_key(voice, text, speed):
     if is_own_voice(voice):                 # what makes it sound the way it does: its files
         voice_id = [CHATTERBOX, OWN_ENGINE] + [[p.name, sha256_file(p) if p.stat().st_size < 50_000_000 else p.stat().st_size,
                                     int(p.stat().st_mtime)] for p in sorted(own_voices()[voice].iterdir()) if p.is_file()]
-    blob = json.dumps([REPO_ID, voice, voice_id, round(float(speed), 3), text], ensure_ascii=False)
+    blob = json.dumps([ENGINE, voice, voice_id, round(float(speed), 3), text], ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:32]
 
 

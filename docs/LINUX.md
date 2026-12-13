@@ -11,8 +11,8 @@ git clone https://github.com/mikesimone/deck-narrator.git ~/deck-narrator
 
 `setup.sh` installs LibreOffice, ffmpeg and fonts with apt, installs
 [uv](https://docs.astral.sh/uv/) if it's missing, creates `.venv`, and links
-`~/.local/bin/deck-narrator` and `~/.local/bin/deck-narrator-gui`. It uses an NVIDIA GPU if
-`nvidia-smi` works, and the CPU otherwise.
+`~/.local/bin/deck-narrator` and `~/.local/bin/deck-narrator-gui`. The built-in voices run
+on the CPU with ONNX Runtime, so no GPU is needed.
 
 It can be re-run safely, and it pre-downloads the voice model (about 330 MB) so the first
 real run doesn't stall. Details: [What gets installed](REFERENCE.md#what-gets-installed).

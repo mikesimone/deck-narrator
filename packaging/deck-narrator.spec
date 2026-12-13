@@ -15,15 +15,15 @@ ICON = os.path.join(SPECPATH, "deck-narrator.png" if MAC else "deck-narrator.ico
 
 datas, binaries, hiddenimports = [], [], []
 # Packages that load data files, plugins or entry points at runtime.
-for pkg in ("kokoro", "misaki", "espeakng_loader", "en_core_web_sm", "spacy", "thinc",
+for pkg in ("onnxruntime", "misaki", "espeakng_loader", "en_core_web_sm", "spacy", "thinc",
             "phonemizer", "language_tags", "segments", "csvw", "pptx", "pypdfium2", "pypdfium2_raw"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
-# spaCy finds the model, and transformers checks versions, through package metadata.
-for pkg in ("en_core_web_sm", "spacy", "transformers", "tokenizers", "huggingface_hub",
-            "safetensors", "tqdm", "regex", "requests", "numpy", "torch", "filelock", "packaging", "pyyaml"):
+# spaCy finds the model through package metadata, and huggingface_hub checks versions.
+for pkg in ("en_core_web_sm", "spacy", "onnxruntime", "huggingface_hub",
+            "tqdm", "regex", "requests", "numpy", "filelock", "packaging", "pyyaml"):
     datas += copy_metadata(pkg)
 
 # Your own voice: the worker runs in Chatterbox's separate Python, so it ships as a file.
@@ -35,7 +35,9 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports + ["builds"],
-    excludes=["tkinter", "matplotlib", "IPython", "pytest"],
+    # No PyTorch: the voices run on ONNX Runtime (your own voice has its own Python).
+    excludes=["tkinter", "matplotlib", "IPython", "pytest", "torch", "transformers", "kokoro",
+              "spacy_curated_transformers"],
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="deck-narrator", console=True,
@@ -48,7 +50,7 @@ g = Analysis(
     pathex=[".."],
     datas=[(ICON, "."), (os.path.join(SPECPATH, "deck-narrator.png"), ".")],
     hiddenimports=["builds"],
-    excludes=["torch", "kokoro", "misaki", "spacy", "thinc", "transformers", "numpy", "scipy",
+    excludes=["torch", "kokoro", "onnxruntime", "misaki", "spacy", "thinc", "transformers", "numpy", "scipy",
               "soundfile", "huggingface_hub", "pypdfium2", "pptx", "lxml", "matplotlib", "IPython", "pytest"],
 )
 gpyz = PYZ(g.pure)

@@ -16,11 +16,11 @@ Turns a PowerPoint deck's speaker notes into a voice-narrated MP4.
      .\deck-narrator.exe C:\path\to\deck.pptx
 
    The video is written next to the deck (deck.mp4). The first run downloads the
-   voice model (about 330 MB) into %USERPROFILE%\.cache\huggingface.
+   voice model (about 330 MB) into %LOCALAPPDATA%\deck-narrator\model and the voices
+into %USERPROFILE%\.cache\huggingface.
 
 This build runs the voice on the CPU (no GPU needed; a 4-minute deck renders in under
-a minute on an 8-core desktop CPU). For NVIDIA GPU speed, install from source instead:
-see docs\WINDOWS.md, "From source".
+a minute on an 8-core desktop CPU).
 
 Full documentation: README.md and the docs folder here, or the project page on GitHub.
 Licenses: LICENSE, THIRD-PARTY-NOTICES.md and licenses\GPL-3.0.txt (this bundle is

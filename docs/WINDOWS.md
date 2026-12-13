@@ -69,12 +69,11 @@ installer: unzip it anywhere and run `deck-narrator-gui.exe` or `deck-narrator.e
 includes ffmpeg and `install-dependencies.cmd`, and downloads the voice model (about 330 MB)
 the first time it speaks.
 
-The installer and the zip both run the voice on the CPU, which is plenty fast. For NVIDIA GPU
-speed, install from source.
+The installer and the zip both run the built-in voices on the CPU, which is plenty fast.
 
 ## From source
 
-Native PowerShell; no WSL, no Docker; uses an NVIDIA GPU if there is one:
+Native PowerShell; no WSL, no Docker:
 
 ```powershell
 git clone https://github.com/mikesimone/deck-narrator.git

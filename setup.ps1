@@ -32,14 +32,14 @@ if (-not (Have uv)) {
 $py = Join-Path $here ".venv\Scripts\python.exe"
 if (-not (Test-Path $py)) { Run uv venv --python 3.12 (Join-Path $here ".venv") }
 
-# torch first, from PyTorch's own index: CUDA if there's an NVIDIA GPU, CPU otherwise.
-$index = "https://download.pytorch.org/whl/cpu"
-if ((Have nvidia-smi) -and (nvidia-smi 2>$null)) { $index = "https://download.pytorch.org/whl/cu128" }
-Run uv pip install --python $py --index-url $index torch
+# The built-in voices run on ONNX Runtime, so no PyTorch here (your own voice gets its own,
+# in a separate Python, when you set it up).
 Run uv pip install --python $py -r (Join-Path $here "requirements.txt")
 
 # Pre-fetch the model + default voice so the first real run doesn't stall on a download.
-Run $py -c "from huggingface_hub import hf_hub_download as d; [d('hexgrad/Kokoro-82M', f) for f in ('config.json', 'kokoro-v1_0.pth', 'voices/af_heart.pt')]; print('Kokoro-82M cached.')"
+Push-Location $here
+try { Run $py -c "from huggingface_hub import hf_hub_download as d; import narrate; [d(narrate.REPO_ID, f) for f in ('config.json', 'voices/af_heart.pt')]; narrate.fetch_onnx(narrate.model_cache_dir()); print('Kokoro-82M cached.')" }
+finally { Pop-Location }
 
 if ($AddToPath) {
     $user = [Environment]::GetEnvironmentVariable("Path", "User")

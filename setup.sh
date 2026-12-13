@@ -54,18 +54,8 @@ if ! command -v uv >/dev/null; then
     export PATH="$HOME/.local/bin:$PATH"
 fi
 [[ -x "$here/.venv/bin/python" ]] || uv venv --python 3.12 "$here/.venv"
-# torch first, from PyTorch's own index: CUDA if there's an NVIDIA GPU, CPU otherwise.
-# On a Mac, PyPI's torch already includes Apple Silicon GPU (Metal) support.
-if [[ "$(uname)" == "Darwin" ]]; then
-    uv pip install --python "$here/.venv/bin/python" torch
-else
-    if command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; then
-        index=https://download.pytorch.org/whl/cu128
-    else
-        index=https://download.pytorch.org/whl/cpu
-    fi
-    uv pip install --python "$here/.venv/bin/python" --index-url "$index" torch
-fi
+# The built-in voices run on ONNX Runtime, so no PyTorch here (your own voice gets its own,
+# in a separate Python, when you set it up).
 uv pip install --python "$here/.venv/bin/python" -r "$here/requirements.txt"
 
 mkdir -p "$HOME/.local/bin"
@@ -73,10 +63,13 @@ ln -sf "$here/deck-narrator" "$HOME/.local/bin/deck-narrator"
 ln -sf "$here/deck-narrator-gui" "$HOME/.local/bin/deck-narrator-gui"
 
 # Pre-fetch the model + default voice so the first real run doesn't stall on a download.
-"$here/.venv/bin/python" - <<'PY'
+(cd "$here" && .venv/bin/python - <<'PY'
 from huggingface_hub import hf_hub_download
-for f in ("config.json", "kokoro-v1_0.pth", "voices/af_heart.pt"):
-    hf_hub_download("hexgrad/Kokoro-82M", f)
+import narrate
+for f in ("config.json", "voices/af_heart.pt"):
+    hf_hub_download(narrate.REPO_ID, f)
+narrate.fetch_onnx(narrate.model_cache_dir())
 print("Kokoro-82M cached.")
 PY
+)
 echo "OK: run  deck-narrator path/to/deck.pptx   (~/.local/bin must be on PATH)"

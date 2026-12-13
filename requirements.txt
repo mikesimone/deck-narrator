@@ -1,8 +1,12 @@
-# torch is installed first by setup.sh / setup.ps1, from PyTorch's own index:
-# CUDA 12.8 builds when an NVIDIA GPU is present (RTX 50-series needs cu128+), CPU builds otherwise.
-kokoro==0.9.4
-misaki[en]==0.9.4
-transformers>=4.40
+# The built-in voices run on ONNX Runtime (no PyTorch). misaki turns text into Kokoro's
+# phonemes; it's installed without its [en] extra, which would pull in PyTorch through
+# spacy-curated-transformers, so the English parts it needs are listed here instead.
+onnxruntime>=1.20
+misaki==0.9.4
+num2words
+spacy
+phonemizer-fork
+espeakng-loader
 python-pptx==1.0.2
 pypdfium2>=4.30
 soundfile>=0.12

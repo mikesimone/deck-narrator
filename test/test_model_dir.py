@@ -19,7 +19,7 @@ class LocalModel(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         (self.tmp / "voices").mkdir()
-        for f in ("config.json", "kokoro-v1_0.pth", "voices/af_heart.pt", "voices/bm_george.pt"):
+        for f in ("config.json", "kokoro-v1.0.onnx", "voices/af_heart.pt", "voices/bm_george.pt"):
             (self.tmp / f).write_bytes(b"x")
         # Keep this machine's own downloaded voices out of it.
         self.env = mock.patch.dict(os.environ, {"DECK_NARRATOR_VOICE_DIR": str(self.tmp / "no-user-voices")})
@@ -33,7 +33,7 @@ class LocalModel(unittest.TestCase):
             self.assertEqual(narrate.voice_ref("am_adam"), "am_adam")     # not bundled: downloaded by name
 
     def test_env_dir_without_model_is_an_error(self):
-        (self.tmp / "kokoro-v1_0.pth").unlink()
+        (self.tmp / "kokoro-v1.0.onnx").unlink()
         with mock.patch.dict(os.environ, {"DECK_NARRATOR_MODEL_DIR": str(self.tmp)}):
             with self.assertRaises(narrate.Fail):
                 narrate.local_model_dir()
@@ -51,7 +51,7 @@ class UpdateVoices(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.model = self.tmp / "model"
         (self.model / "voices").mkdir(parents=True)
-        for f in ("config.json", "kokoro-v1_0.pth"):
+        for f in ("config.json", "kokoro-v1.0.onnx"):
             (self.model / f).write_bytes(b"x")
         (self.model / "voices" / "af_heart.pt").write_bytes(b"heart v1")
         (self.model / "voices" / "am_adam.pt").write_bytes(b"adam v1")

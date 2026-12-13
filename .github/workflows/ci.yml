@@ -1,5 +1,5 @@
 # Tests on Linux, macOS and Windows on every push. The Windows job also builds the standalone
-# zip (PyInstaller, CPU torch) and tests the built .exe with the same suite, then builds
+# zip (PyInstaller; the voices run on ONNX Runtime) and tests the built .exe with the same suite, then builds
 # the MSI installer (WiX, with the voice model bundled), installs it, runs the suite and
 # the GUI against the installed copy with HuggingFace switched off, and uninstalls it.
 # "Your own voice" (Chatterbox, a 4 to 6 GB download) is set up and spoken with for real
@@ -252,7 +252,7 @@ jobs:
           if ($p.ExitCode) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
           $dir = "$env:ProgramFiles\Deck Narrator"
           foreach ($f in "deck-narrator.exe", "deck-narrator-gui.exe", "install-dependencies.cmd", "install-dependencies.ps1", "own-voice-setup.cmd", "_internal\own_voice_worker.py",
-                      "ffmpeg\ffmpeg.exe", "samples", "model\kokoro-v1_0.pth", "model\voices\af_heart.pt") {
+                      "ffmpeg\ffmpeg.exe", "samples", "model\kokoro-v1.0.onnx", "model\voices\af_heart.pt") {
             if (-not (Test-Path "$dir\$f")) { throw "not installed: $f" }
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Deck Narrator.lnk")) { throw "no Start menu entry" }
