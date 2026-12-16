@@ -1,0 +1,49 @@
+# Moves the manifests on one of our open microsoft/winget-pkgs PRs to a newer manifest schema
+# (winget moderators ask for the current one). Edits the PR's branch in our fork in place.
+name: winget-pr-schema
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "microsoft/winget-pkgs PR number"
+        required: true
+      to:
+        description: "Manifest schema version to move to"
+        required: true
+        default: "1.28.0"
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Update the PR's manifests
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          PR: ${{ inputs.pr }}
+          TO: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "pr must be a number"; exit 1; }
+          [[ "$TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "to must look like 1.28.0"; exit 1; }
+          api() { curl -sS --fail -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          pr=$(api "https://api.github.com/repos/microsoft/winget-pkgs/pulls/$PR")
+          head_repo=$(jq -r .head.repo.full_name <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
+          echo "PR #$PR: $(jq -r .title <<<"$pr") ($head_repo:$ref)"
+          [[ "$(jq -r .user.login <<<"$pr")" == "mikesimone" ]] || { echo "not our PR"; exit 1; }
+          api "https://api.github.com/repos/microsoft/winget-pkgs/pulls/$PR/files?per_page=100" | jq -r '.[].filename' |
+          while read -r f; do
+            meta=$(api "https://api.github.com/repos/$head_repo/contents/$f?ref=$ref")
+            jq -r .content <<<"$meta" | base64 -d > old.yaml
+            sed -E -e "s#(winget-manifest\.[A-Za-z]+\.)[0-9]+\.[0-9]+\.[0-9]+(\.schema\.json)#\1$TO\2#" \
+                   -e "s#^ManifestVersion: .*#ManifestVersion: $TO#" old.yaml > new.yaml
+            if cmp -s old.yaml new.yaml; then echo "unchanged: $f"; continue; fi
+            diff old.yaml new.yaml || true
+            jq -n --arg m "Update $(basename "$f") to manifest schema $TO" --arg c "$(base64 -w0 new.yaml)" \
+                  --arg s "$(jq -r .sha <<<"$meta")" --arg b "$ref" '{message:$m, content:$c, sha:$s, branch:$b}' > body.json
+            api -X PUT "https://api.github.com/repos/$head_repo/contents/$f" -d @body.json > /dev/null
+            echo "updated: $f"
+          done
