@@ -1,0 +1,32 @@
+# Posts a comment, as the PR author, on one of our microsoft/winget-pkgs PRs
+# (e.g. to answer a moderator, which clears the Needs-Author-Feedback label).
+name: winget-pr-comment
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "microsoft/winget-pkgs PR number"
+        required: true
+      body:
+        description: "Comment text (Markdown)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post the comment
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          PR: ${{ inputs.pr }}
+          BODY: ${{ inputs.body }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "pr must be a number"; exit 1; }
+          api() { curl -sS --fail -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          [[ "$(api "https://api.github.com/repos/microsoft/winget-pkgs/pulls/$PR" | jq -r .user.login)" == "mikesimone" ]] || { echo "not our PR"; exit 1; }
+          jq -n --arg b "$BODY" '{body:$b}' | api -X POST "https://api.github.com/repos/microsoft/winget-pkgs/issues/$PR/comments" -d @- | jq -r .html_url
