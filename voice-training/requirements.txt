@@ -3,7 +3,7 @@ chatterbox-tts==0.1.7
 faster-whisper==1.2.1
 nvidia-cudnn-cu12==9.10.2.21   # Windows: torch bundles its own; ctranslate2 (faster-whisper) needs these
 nvidia-cublas-cu12==12.8.4.1
-librosa==0.11.0
+librosa==1.1.0
 soundfile>=0.13
 scipy>=1.13
 numpy<2
