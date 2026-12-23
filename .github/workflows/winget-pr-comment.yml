@@ -10,6 +10,10 @@ on:
       body:
         description: "Comment text (Markdown)"
         required: true
+      reviewers:
+        description: "Optional: comma-separated logins to re-request review from"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -24,9 +28,15 @@ jobs:
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
           PR: ${{ inputs.pr }}
           BODY: ${{ inputs.body }}
+          REVIEWERS: ${{ inputs.reviewers }}
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[0-9]+$ ]] || { echo "pr must be a number"; exit 1; }
           api() { curl -sS --fail -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
           [[ "$(api "https://api.github.com/repos/microsoft/winget-pkgs/pulls/$PR" | jq -r .user.login)" == "mikesimone" ]] || { echo "not our PR"; exit 1; }
           jq -n --arg b "$BODY" '{body:$b}' | api -X POST "https://api.github.com/repos/microsoft/winget-pkgs/issues/$PR/comments" -d @- | jq -r .html_url
+          if [[ -n "$REVIEWERS" ]]; then
+            jq -n --arg r "$REVIEWERS" '{reviewers: ($r | split(",") | map(gsub("^ +| +$"; "")))}' |
+              api -X POST "https://api.github.com/repos/microsoft/winget-pkgs/pulls/$PR/requested_reviewers" -d @- |
+              jq -r '"review requested from: " + ([.requested_reviewers[].login] | join(", "))'
+          fi
