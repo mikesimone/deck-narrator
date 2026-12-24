@@ -159,3 +159,12 @@ class Updates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(gui is None, "tkinter not available")
+class DictionaryViewText(unittest.TestCase):
+    def test_describe(self):
+        d = gui.DictionaryView.describe
+        self.assertEqual(d("Ent", "[Ennt](/ˈɛnt/)"), ("Ennt", "/ˈɛnt/"))
+        self.assertEqual(d("JSON", "[JSON](/ʤˈAsᵊn/)"), ("JSON (as written)", "/ʤˈAsᵊn/"))
+        self.assertEqual(d("Sandale", "san-dahl"), ("san-dahl", 'sounds like "san-dahl"'))

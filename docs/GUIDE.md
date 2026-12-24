@@ -28,7 +28,11 @@ back to the [README](../README.md). Pronunciation has its own page:
 - **Pronunciation** tab: **Phonemes for** shows how any word or phrase will be said, and
   **Show every slide's phonemes** does the whole deck. It also shows which
   [dictionary](PRONUNCIATION.md#the-pronunciation-file-every-occurrence) is in use and how
-  many words it has; **Edit** opens it in Notepad (or your editor).
+  many words it has. **View and play** opens the whole dictionary (your words and the
+  built-in ones) with how your own voice and the built-in voices say each one; pick a voice,
+  pick words, and **Play** (or double-click) to hear them exactly as a video will say them.
+  **Play all shown** goes down the list, and **Find** narrows it. **Edit** opens the file in
+  Notepad (or your editor); **Reload** in the dictionary window picks up your edits.
 - **Settings** (top right) holds what rarely changes: the pauses, skipping empty slides,
   ignoring animations, keeping temp files, saving to a Desktop folder, which dictionary
   file to use (**Import...**, **New...**, **Edit**, or **Use my own**), PowerPoint or

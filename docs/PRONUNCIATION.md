@@ -223,6 +223,17 @@ deck-narrator --say-as Ent Ennt    # Ent=[Ennt](/ˈɛnt/) if Ent had phonemes, e
 Respell it the way it sounds: "Ennt", "Jay son", "koo ber net eez". **Use this** later keeps
 the respelling.
 
+A bracketed respelling with no phonemes, `Sandale=[san-dahl]`, is the same as the plain
+rule `Sandale=san-dahl`: every voice says "san-dahl".
+
+**Hear the whole dictionary.** On the Pronunciation tab, **View and play** lists every word in
+your dictionary and the built-in ones, with what your own voice says and what the built-in
+voices say for each. Pick a voice and press **Play** to hear a word the way a video would say
+it (the word goes through the dictionary exactly as narration does). **Play all shown**
+plays the list in order. The list matches whole words exactly, so a word that shows up here
+but still comes out wrong in a deck is usually a different capitalization in the notes
+(`lopunny` vs `Lopunny`): add a rule for that spelling too.
+
 A starter file is in `test/pronunciations.txt`. You can also keep one file per deck,
 next to the deck:
 

@@ -299,6 +299,8 @@ jobs:
           .\test\gui_selftest.ps1 -Gui $gui -Mode builds -Deck test\anim-deck.pptx -Shot gui-builds.png
           .\test\gui_selftest.ps1 -Gui $gui -Mode sample -Deck test\anim-deck.pptx -Shot gui-sample.png
           if (-not (Select-String -Path "$env:TEMP\gui-selftest-sample.txt" -Pattern "saved copy" -Quiet)) { throw "the default sample wasn't the pre-recorded one" }
+          .\test\gui_selftest.ps1 -Gui $gui -Mode dictionary -Deck test\test-deck.pptx -Shot gui-dictionary.png
+          if (-not (Select-String -Path "$env:TEMP\gui-selftest-dictionary.txt" -Pattern "Sample" -Quiet)) { throw "the dictionary window's Play made no sample" }
           .\test\gui_selftest.ps1 -Gui $gui -Mode check -Deck test\test-deck.pptx -Shot gui-check.png
           .\test\gui_selftest.ps1 -Gui $gui -Mode video -Deck test\test-deck.pptx -Shot gui-video.png
       - name: Uninstall MSI

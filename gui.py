@@ -316,15 +316,26 @@ def open_path(path):
         subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def wav_seconds(path):
+    import wave
+    try:
+        with wave.open(str(path), "rb") as f:
+            return f.getnframes() / float(f.getframerate() or 1)
+    except (OSError, EOFError, wave.Error):
+        return None
+
+
 def play_wav(path):
+    """Starts playing a WAV and returns how long it is in seconds (None if unknown)."""
+    seconds = wav_seconds(path)
     if IS_WINDOWS:
         import winsound
         winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
-        return
+        return seconds
     for player in (["afplay"], ["aplay", "-q"], ["paplay"], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]):
         try:
             subprocess.Popen(player + [str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+            return seconds
         except FileNotFoundError:
             continue
     raise OSError("no audio player found (afplay, aplay, paplay or ffplay)")
@@ -681,6 +692,185 @@ class PronunciationReview:
         self.app.review = None
 
 
+class DictionaryView:
+    """The whole pronunciation dictionary in one window: every word, how your own voice says it,
+    how the built-in voices say it, and Play, which says the word through the chosen voice the
+    way a video would (the dictionary applied, exactly as narration does)."""
+
+    def __init__(self, app, on_done=None):
+        self.app = app
+        self.on_done = on_done      # test hook: called with (exit code, output lines) after each word
+        self.job = None
+        self.queue = []
+        self.wav = Path(tempfile.gettempdir()) / "deck-narrator-dictionary.wav"
+        c = app.colors
+        w = self.win = tk.Toplevel(app.root)
+        w.title(f"{TITLE}: pronunciation dictionary")
+        w.configure(bg=c["bg"])
+        w.transient(app.root)
+        outer = ttk.Frame(w, padding=(12, 10))
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(2, weight=1)
+        self.header = ttk.Label(outer, wraplength=700, justify="left")
+        self.header.grid(row=0, column=0, sticky="w", pady=(0, 6))
+        top = ttk.Frame(outer)
+        top.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(top, text="Voice").pack(side="left")
+        self.voice = tk.StringVar(value=app.v["voice"].get())
+        ttk.Combobox(top, textvariable=self.voice, state="readonly", width=34,
+                     values=[voice_label(x) for x in narrate.available_voices()]).pack(side="left", padx=6)
+        ttk.Label(top, text="Find").pack(side="left", padx=(12, 0))
+        self.find = tk.StringVar()
+        self.find.trace_add("write", lambda *a: self.fill())
+        ttk.Entry(top, textvariable=self.find, width=16).pack(side="left", padx=6)
+        self.show_builtin = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="Show built-in words", variable=self.show_builtin,
+                        command=self.fill).pack(side="left", padx=6)
+        frame = ttk.Frame(outer)
+        frame.grid(row=2, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(frame, columns=("word", "own", "builtin", "from"), show="headings", height=14,
+                                 selectmode="extended")
+        for col, text, width in (("word", "Word", 130), ("own", "Your own voice says", 170),
+                                 ("builtin", "Built-in voices say", 200), ("from", "From", 150)):
+            self.tree.heading(col, text=text, anchor="w")
+            self.tree.column(col, width=width, anchor="w", stretch=col == "from")
+        self.tree.tag_configure("builtin", foreground=c["muted"])
+        sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        self.tree.bind("<Double-1>", lambda e: self.play_selected())
+        self.tree.bind("<Return>", lambda e: self.play_selected())
+        self.status = ttk.Label(outer, text="", style="Hint.TLabel", wraplength=700, justify="left")
+        self.status.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        btns = ttk.Frame(outer)
+        btns.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(btns, text="Play", style="Accent.TButton", command=self.play_selected).pack(side="left", padx=3)
+        ttk.Button(btns, text="Play all shown", command=self.play_all).pack(side="left", padx=3)
+        ttk.Button(btns, text="Stop", command=self.stop).pack(side="left", padx=3)
+        ttk.Button(btns, text="Edit file", command=app.edit_dict).pack(side="left", padx=(16, 3))
+        ttk.Button(btns, text="Reload", command=self.load).pack(side="left", padx=3)
+        ttk.Button(btns, text="Close", command=self.close).pack(side="right")
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        app.root.update_idletasks()
+        w.geometry(f"760x520+{app.root.winfo_rootx() + 30}+{max(0, app.root.winfo_rooty() - 20)}")
+        self.load()
+
+    def load(self):
+        """Reads the dictionary again (after Edit file, say). Your rules replace built-in ones."""
+        self.path = self.app.dictionary_in_use()
+        mine = []
+        problem = ""
+        if self.path:
+            try:
+                mine = narrate.load_pronunciations(self.path)
+            except (narrate.Fail, OSError, UnicodeDecodeError) as e:
+                problem = f" It can't be read: {str(e)[:160]}"
+        table = {w: (r, "built in") for w, r in narrate.BUILTIN_PRONUNCIATIONS}
+        for w_, r in mine:
+            table[w_] = (r, "your dictionary")
+        self.rows = sorted(table.items(), key=lambda kv: (kv[1][1] == "built in", kv[0].lower(), kv[0]))
+        where = self.path.name if self.path else "none yet"
+        self.header.configure(text=f"Dictionary: {where}, {len(mine)} word(s) of yours plus "
+                                   f"{len(narrate.BUILTIN_PRONUNCIATIONS)} built in.{problem} Pick words and press "
+                                   "Play (or double-click) to hear them in the chosen voice, the way a video says them. "
+                                   "Words match whole and exactly: lopunny and Lopunny are two different words.")
+        self.fill()
+
+    @staticmethod
+    def describe(word, rule):
+        """(what your own voice says, what the built-in voices say) for one rule."""
+        say, ps = narrate.rule_parts(word, rule)
+        own = say if say != word else f"{word} (as written)"
+        return own, (f"/{ps}/" if ps is not None else f"sounds like \"{say}\"")
+
+    def fill(self):
+        q = self.find.get().strip().lower()
+        self.tree.delete(*self.tree.get_children())
+        for i, (word, (rule, src)) in enumerate(self.rows):
+            if src == "built in" and not self.show_builtin.get():
+                continue
+            own, builtin = self.describe(word, rule)
+            if q and q not in f"{word} {own} {builtin}".lower():
+                continue
+            self.tree.insert("", "end", iid=str(i), values=(word, own, builtin, src),
+                             tags=("builtin",) if src == "built in" else ())
+
+    def play_selected(self):
+        words = [self.rows[int(i)][0] for i in self.tree.selection()]
+        if not words:
+            self.status.configure(text="Pick a word first.")
+            return
+        self.start(words)
+
+    def play_all(self):
+        self.start([self.rows[int(i)][0] for i in self.tree.get_children()])
+
+    def start(self, words):
+        self.stop()
+        self.queue = list(words)
+        self.next()
+
+    def stop(self):
+        self.queue = []
+        if self.job:
+            self.job.cancel()
+            self.job = None
+        self.status.configure(text="")
+
+    def next(self):
+        if not self.queue:
+            return
+        word = self.queue.pop(0)
+        voice = voice_from_label(self.voice.get())
+        args = ["--voice", voice, "--speed", self.app.v["speed"].get(), "--sample", word, "-o", str(self.wav)]
+        if self.path:
+            args = ["--pronunciations", str(self.path)] + args
+        out = []
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        left = f" ({len(self.queue)} more after this)" if self.queue else ""
+
+        def finished(code, cancelled):
+            self.job = None
+            if cancelled:
+                return
+            if self.on_done:
+                self.on_done(code, out)
+            if code != 0:
+                err = next((l for l in reversed(out) if "error:" in l), "it failed")
+                self.status.configure(text=f"{word}: " + err.split("error:", 1)[-1].strip()[:200])
+                self.queue = []
+                return
+            try:
+                length = play_wav(self.wav)
+            except Exception as e:
+                self.status.configure(text=f"Couldn't play it: {e}")
+                self.queue = []
+                return
+            self.status.configure(text=f"Playing {word} ({voice}){left}.")
+            if self.queue:   # let this one finish before the next starts
+                self.win.after(int((length or 1.5) * 1000) + 400, self.next)
+        self.status.configure(text=f"Making {word} in {voice}...{left}")
+        try:
+            self.job = Job(cli_command() + args, env, out.append, finished)
+        except OSError as e:
+            self.status.configure(text=f"Couldn't start the command line program: {e}")
+            return
+        self.poll()
+
+    def poll(self):
+        if self.job and self.job.pump():
+            self.win.after(100, self.poll)
+
+    def close(self):
+        self.stop()
+        self.win.destroy()
+        self.app.dict_view = None
+
+
 class App:
     def __init__(self, root, selftest=None):
         self.root = root
@@ -819,7 +1009,10 @@ class App:
         ttk.Label(pron, text="Dictionary").grid(row=2, column=0, sticky="w", **pad)
         self.dict_label = ttk.Label(pron, style="Hint.TLabel")
         self.dict_label.grid(row=2, column=1, sticky="w", **pad)
-        ttk.Button(pron, text="Edit", command=self.edit_dict).grid(row=2, column=2, sticky="w", **pad)
+        dbtn = ttk.Frame(pron)
+        dbtn.grid(row=2, column=2, sticky="w")
+        ttk.Button(dbtn, text="View and play", command=self.view_dict).pack(side="left", padx=(6, 3))
+        ttk.Button(dbtn, text="Edit", command=self.edit_dict).pack(side="left", padx=3)
         ttk.Label(pron, text="Check pronunciation (below) finds words that may be said wrong. Use this on a "
                              "new word saves it here, for every deck. Choose another file in Settings.",
                   style="Hint.TLabel", wraplength=560, justify="left").grid(row=3, column=1, columnspan=2, sticky="w", padx=6)
@@ -1156,6 +1349,14 @@ class App:
             Path(p).write_text(narrate.DICT_TEMPLATE, encoding="utf-8")
         self.v["pronunciations"].set(p)
         self.edit_dict()
+
+    def view_dict(self):
+        if getattr(self, "dict_view", None) and self.dict_view.win.winfo_exists():
+            self.dict_view.voice.set(self.v["voice"].get())
+            self.dict_view.load()
+            self.dict_view.win.lift()
+            return
+        self.dict_view = DictionaryView(self)
 
     def edit_dict(self):
         p = self.v["pronunciations"].get().strip()
@@ -1546,7 +1747,8 @@ class App:
 
 def main(argv=None):
     """GUI entry point. Test-only: --selftest MODE DECK RESULT_FILE [LINGER_SECONDS]
-    opens the window, presses the button for MODE (video, builds, check, phonemes, sample)
+    opens the window, presses the button for MODE (video, builds, check, phonemes, sample, or
+    dictionary: View and play, then Play on the first word)
     on DECK, writes the exit code and log to RESULT_FILE, keeps the window up for
     LINGER_SECONDS (for a screenshot) and exits with 0 on success."""
     argv = sys.argv[1:] if argv is None else argv
@@ -1564,7 +1766,18 @@ def main(argv=None):
 
         app = App(root, selftest=finished)
         app.v["deck"].set(deck)
-        root.after(500, lambda: app.run(mode))
+        if mode == "dictionary":       # open the dictionary window and play its first word
+            def play_first():
+                app.out_lines = []
+                app.view_dict()
+                view = app.dict_view
+                view.on_done = lambda code, out: (app.out_lines.extend(out), finished(code))
+                first = view.tree.get_children()[:1]
+                view.tree.selection_set(first)
+                view.play_selected()
+            root.after(500, play_first)
+        else:
+            root.after(500, lambda: app.run(mode))
     else:
         app = App(root)
         if argv:
