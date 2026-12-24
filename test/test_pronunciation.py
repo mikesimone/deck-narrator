@@ -130,6 +130,7 @@ class Dictionary(unittest.TestCase):
                          "[Zscaler](/zˈiskAlɚ/) and [NGINX](/ˈɛnʤɪn ˈɛks/).")
 
     def test_bracketed_respelling_without_phonemes_is_plain_text(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text("Sandale=[san-dahl]\nEnt=[Ennt](/ˈɛnt/)\n", encoding="utf-8")
         rules = narrate.load_pronunciations(self.path)
         self.assertEqual(rules, [("Sandale", "san-dahl"), ("Ent", "[Ennt](/ˈɛnt/)")])
