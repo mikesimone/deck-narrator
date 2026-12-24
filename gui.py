@@ -408,9 +408,10 @@ class PronunciationReview:
     for a word with more than one pronunciation, it writes the choice into this deck's notes,
     since the right one depends on the sentence."""
 
-    TO_DICTIONARY = ("unknown", "spelled")
+    TO_DICTIONARY = ("unknown", "spelled", "case")
 
-    KINDS = {"heteronym": "more than one way to say it", "unknown": "not in the dictionary",
+    KINDS = {"case": "dictionary has it with other capitals",
+             "heteronym": "more than one way to say it", "unknown": "not in the dictionary",
              "spelled": "all capitals: spelled out"}
 
     def __init__(self, app, issues, deck):
@@ -551,9 +552,21 @@ class PronunciationReview:
     def say_text(self, issue, phonemes, sentence_say):
         """What Play says: just the word said this way, or with Play it in the sentence ticked,
         the slide's sentence with the word said this way."""
+        copy = issue.get("rule_word") and self.copy_option(issue, phonemes)
+        if copy:        # the dictionary's own rule, through the dictionary, as narration will have it
+            if self.in_sentence.get():
+                span = narrate.nth_word_span(issue["sentence"], issue["word"], issue["n_in_sentence"])
+                if span:
+                    return issue["sentence"][:span[0]] + issue["rule_word"] + issue["sentence"][span[1]:]
+            return issue["rule_word"]
         if self.in_sentence.get() and sentence_say:
             return sentence_say
         return f"[{issue['word']}](/{phonemes}/)"
+
+    @staticmethod
+    def copy_option(issue, phonemes):
+        """True if phonemes is the "as your dictionary says ..." choice of a capitals mismatch."""
+        return any(o.get("copy_rule") and o["phonemes"] == phonemes for o in issue["options"])
 
     def play(self, issue, text):
         def done(out):
@@ -565,7 +578,9 @@ class PronunciationReview:
                 self.status.configure(text="Playing.")
             except Exception as e:
                 self.status.configure(text=f"Couldn't play it: {e}")
-        self.run(["--voice", issue["voice"], "--speed", self.app.v["speed"].get(), "--sample", text,
+        d = self.app.dictionary_in_use()
+        self.run((["--pronunciations", str(d)] if d else []) +
+                 ["--voice", issue["voice"], "--speed", self.app.v["speed"].get(), "--sample", text,
                   "-o", str(self.wav)], done, "Making the sample...")
 
     def keep_clip(self, issue, phonemes):
@@ -596,6 +611,9 @@ class PronunciationReview:
         path = self.app.v["pronunciations"].get().strip() or str(narrate.default_dictionary())
         word = issue["word"]
         rows, spellings = same_word(self.issues, word, self.TO_DICTIONARY)
+        if issue.get("rule_word") and self.copy_option(issue, phonemes):
+            self.copy_rule(path, issue["rule_word"], [w for w in spellings if w != issue["rule_word"]], rows)
+            return
         todo = list(spellings)
 
         def saved(out):
@@ -617,6 +635,27 @@ class PronunciationReview:
             self.run(["--pronunciations", path, "--add-word", todo[0], phonemes], saved,
                      f"Saving {todo[0]} in your dictionary...")
         save_next()
+
+    def copy_rule(self, path, rule_word, spellings, rows):
+        """A capitals mismatch: save rule_word's rule again for each other spelling, as it is
+        (your own voice's respelling and the phonemes both)."""
+        try:
+            repl = narrate.current_rule(path, rule_word)
+            if repl is None:
+                raise narrate.Fail(f"{rule_word} isn't in {Path(path).name} any more")
+            for w in spellings:
+                narrate.save_rule(path, w, f"{w}={repl}")
+        except (narrate.Fail, OSError, UnicodeDecodeError) as e:
+            self.status.configure(text=f"Couldn't save it: {e}")
+            return
+        for i in rows:
+            self.mark_done(str(i), f"in dictionary, like {rule_word}")
+        self.app.v["pronunciations"].set(path)
+        self.app.save_settings()
+        self.app.show_dictionary()
+        self.status.configure(text=f"Saved {', '.join(spellings)} in your dictionary ({Path(path).name}) the same "
+                                   f"way as {rule_word}. Every deck says it that way now.")
+        self.next_open()
 
     def custom(self, iid, issue, spelling, use):
         spelling = spelling.strip()
@@ -744,10 +783,38 @@ class DictionaryView:
         sb.grid(row=0, column=1, sticky="ns")
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
         self.tree.bind("<Return>", lambda e: self.play_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.pick())
+
+        ed = ttk.LabelFrame(outer, text="Add or change a word", padding=(8, 4, 8, 6))
+        ed.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        ed.columnconfigure(3, weight=1)
+        self.e_word, self.e_said, self.e_ps = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        ttk.Label(ed, text="Word").grid(row=0, column=0, sticky="w")
+        ttk.Entry(ed, textvariable=self.e_word, width=14).grid(row=0, column=1, sticky="w", padx=(4, 12))
+        ttk.Label(ed, text="Your own voice says").grid(row=0, column=2, sticky="w")
+        ttk.Entry(ed, textvariable=self.e_said).grid(row=0, column=3, sticky="ew", padx=4)
+        ttk.Label(ed, text="Built-in voices: phonemes").grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ps_row = ttk.Frame(ed)
+        ps_row.grid(row=1, column=2, columnspan=2, sticky="ew", pady=(4, 0))
+        ps_row.columnconfigure(0, weight=1)
+        ttk.Entry(ps_row, textvariable=self.e_ps).grid(row=0, column=0, sticky="ew", padx=4)
+        ttk.Button(ps_row, text="From the spelling", command=self.guess).grid(row=0, column=1, padx=3)
+        eb = ttk.Frame(ed)
+        eb.grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Button(eb, text="Try it", command=self.try_it).pack(side="left", padx=3)
+        ttk.Button(eb, text="Save", command=self.save).pack(side="left", padx=3)
+        ttk.Button(eb, text="Remove", command=self.remove).pack(side="left", padx=3)
+        ttk.Button(eb, text="Clear", command=lambda: [v.set("") for v in (self.e_word, self.e_said, self.e_ps)]).pack(
+            side="left", padx=3)
+        ttk.Label(ed, text="Type how it sounds (\"loo bit tahn\"), press From the spelling so the built-in voices match, "
+                           "Try it in the voice above, then Save. Leave phonemes blank and every voice reads the spelling.",
+                  style="Hint.TLabel", wraplength=680, justify="left").grid(row=3, column=0, columnspan=4, sticky="w",
+                                                                          pady=(4, 0))
+
         self.status = ttk.Label(outer, text="", style="Hint.TLabel", wraplength=700, justify="left")
-        self.status.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        self.status.grid(row=4, column=0, sticky="w", pady=(6, 0))
         btns = ttk.Frame(outer)
-        btns.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        btns.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         ttk.Button(btns, text="Play", style="Accent.TButton", command=self.play_selected).pack(side="left", padx=3)
         ttk.Button(btns, text="Play all shown", command=self.play_all).pack(side="left", padx=3)
         ttk.Button(btns, text="Stop", command=self.stop).pack(side="left", padx=3)
@@ -756,7 +823,7 @@ class DictionaryView:
         ttk.Button(btns, text="Close", command=self.close).pack(side="right")
         w.protocol("WM_DELETE_WINDOW", self.close)
         app.root.update_idletasks()
-        w.geometry(f"760x520+{app.root.winfo_rootx() + 30}+{max(0, app.root.winfo_rooty() - 20)}")
+        w.geometry(f"780x680+{app.root.winfo_rootx() + 30}+{max(0, app.root.winfo_rooty() - 20)}")
         self.load()
 
     def load(self):
@@ -804,15 +871,112 @@ class DictionaryView:
         if not words:
             self.status.configure(text="Pick a word first.")
             return
-        self.start(words)
+        self.start([(w, w) for w in words])
 
     def play_all(self):
-        self.start([self.rows[int(i)][0] for i in self.tree.get_children()])
+        self.start([(self.rows[int(i)][0],) * 2 for i in self.tree.get_children()])
 
-    def start(self, words):
+    def start(self, items):
+        """items: (what to call it, what to say); the dictionary applies to what's said."""
         self.stop()
-        self.queue = list(words)
+        self.queue = list(items)
         self.next()
+
+    def pick(self):
+        sel = self.tree.selection()
+        if len(sel) != 1:
+            return
+        word, (rule, src) = self.rows[int(sel[0])]
+        said, ps = narrate.rule_parts(word, rule)
+        self.e_word.set(word)
+        self.e_said.set("" if said == word else said)
+        self.e_ps.set(ps or "")
+
+    def edited_rule(self):
+        """The dictionary line the edit boxes make, or None (with the reason shown)."""
+        try:
+            return narrate.compose_rule(self.e_word.get(), self.e_said.get(), self.e_ps.get())
+        except narrate.Fail as e:
+            self.status.configure(text=str(e))
+            return None
+
+    def try_it(self):
+        rule = self.edited_rule()
+        if rule:
+            word, repl = rule.split("=", 1)
+            self.start([(f"{word} (not saved)", repl)])   # an override in the text wins over the dictionary
+
+    def guess(self):
+        said = self.e_said.get().strip() or self.e_word.get().strip()
+        if not said or re.search(r"[\[\]()=/#]", said):
+            self.status.configure(text="Type how the word sounds first, in plain letters.")
+            return
+        voice = voice_from_label(self.voice.get())
+        voice = voice if narrate.is_kokoro_name(voice) else narrate.DEFAULT_VOICE
+        out = []
+
+        def finished(code, cancelled):
+            self.job = None
+            ps = next((l.strip() for l in reversed(out) if l.strip()
+                       and not l.startswith(("Loading", "deck-narrator", "Dictionary"))), "")
+            if code or not ps:
+                self.status.configure(text="Couldn't work out phonemes for that spelling.")
+                return
+            self.e_ps.set(ps)
+            self.status.configure(text=f"Phonemes for \"{said}\": /{ps}/. Try it, then Save.")
+        self.stop()
+        self.status.configure(text="Working out the phonemes...")
+        try:
+            self.job = Job(cli_command() + ["--voice", voice, "--phonemes", said],
+                           dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"), out.append, finished)
+        except OSError as e:
+            self.status.configure(text=f"Couldn't start the command line program: {e}")
+            return
+        self.poll()
+
+    def target(self):
+        """The file Save and Remove change: the dictionary in use, else your own (created)."""
+        return self.path or narrate.default_dictionary()
+
+    def saved(self, word, text):
+        self.app.v["pronunciations"].set(str(self.target()))
+        self.app.save_settings()
+        self.app.show_dictionary()
+        self.load()
+        row = next((str(i) for i, (w, _) in enumerate(self.rows) if w == word), None)
+        if row and self.tree.exists(row):
+            self.tree.selection_set(row)
+            self.tree.see(row)
+        self.status.configure(text=text)
+
+    def save(self):
+        rule = self.edited_rule()
+        if not rule:
+            return
+        word = rule.split("=", 1)[0]
+        try:
+            narrate.save_rule(self.target(), word, rule)
+        except (narrate.Fail, OSError) as e:
+            self.status.configure(text=f"Couldn't save it: {e}")
+            return
+        self.saved(word, f"Saved {rule} in {self.target().name}. Every deck says it this way now.")
+
+    def remove(self):
+        word = self.e_word.get().strip()
+        if not word:
+            self.status.configure(text="Pick a word first.")
+            return
+        if not messagebox.askyesno(TITLE, f"Remove {word} from {self.target().name}?", parent=self.win):
+            return
+        try:
+            gone = narrate.remove_rule(self.target(), word)
+        except OSError as e:
+            self.status.configure(text=f"Couldn't remove it: {e}")
+            return
+        builtin = word in dict(narrate.BUILTIN_PRONUNCIATIONS)
+        self.saved(word, f"Removed {word}." + (" The built-in pronunciation applies again." if builtin else "")
+                   if gone else f"{word} isn't in {self.target().name}" +
+                   ("; it's built in, and only a rule of yours can replace it." if builtin else "."))
 
     def stop(self):
         self.queue = []
@@ -824,9 +988,9 @@ class DictionaryView:
     def next(self):
         if not self.queue:
             return
-        word = self.queue.pop(0)
+        word, text = self.queue.pop(0)
         voice = voice_from_label(self.voice.get())
-        args = ["--voice", voice, "--speed", self.app.v["speed"].get(), "--sample", word, "-o", str(self.wav)]
+        args = ["--voice", voice, "--speed", self.app.v["speed"].get(), "--sample", text, "-o", str(self.wav)]
         if self.path:
             args = ["--pronunciations", str(self.path)] + args
         out = []

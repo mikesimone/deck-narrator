@@ -106,6 +106,17 @@ class Issues(unittest.TestCase):
         self.assertEqual(issues, [])
 
 
+    def test_other_capitals_of_a_dictionary_word(self):
+        rules = narrate.BUILTIN_PRONUNCIATIONS + [("Lopunny", "[Lah-punny](/lˈɑpʌni/)"), ("Sandale", "san-dahl")]
+        issues = narrate.pronunciation_issues(self.slides("A lopunny costume. Ai and dos stay quiet."), rules)
+        lo = next(i for i in issues if i["word"] == "lopunny")
+        self.assertEqual((lo["kind"], lo["rule_word"]), ("case", "Lopunny"))
+        first = lo["options"][0]
+        self.assertEqual(first["phonemes"], "lˈɑpʌni")
+        self.assertTrue(first.get("copy_rule"))
+        self.assertNotIn("case", [i["kind"] for i in issues if i["word"] != "lopunny"])   # built-ins don't count
+
+
 class Dictionary(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -134,6 +145,21 @@ class Dictionary(unittest.TestCase):
         self.path.write_text("Sandale=[san-dahl]\nEnt=[Ennt](/ˈɛnt/)\n", encoding="utf-8")
         rules = narrate.load_pronunciations(self.path)
         self.assertEqual(rules, [("Sandale", "san-dahl"), ("Ent", "[Ennt](/ˈɛnt/)")])
+
+    def test_compose_and_remove_rule(self):
+        c = narrate.compose_rule
+        self.assertEqual(c("Ent", "Ennt", "/ˈɛnt/"), "Ent=[Ennt](/ˈɛnt/)")
+        self.assertEqual(c("Ent", "", "ˈɛnt"), "Ent=[Ent](/ˈɛnt/)")
+        self.assertEqual(c("Sandale", " san  dahl ", ""), "Sandale=san dahl")
+        for bad in (("two words", "x", ""), ("Ent", "", ""), ("Ent", "[x]", ""), ("Ent", "", "a/b")):
+            with self.assertRaises(narrate.Fail):
+                c(*bad)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("# keep me\nEnt=Ennt\nSQL=sequel\n", encoding="utf-8")
+        with quiet():
+            self.assertTrue(narrate.remove_rule(self.path, "Ent"))
+            self.assertFalse(narrate.remove_rule(self.path, "Ent"))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "# keep me\nSQL=sequel\n")
 
     def test_add_word_refuses_bad_input_and_broken_files(self):
         for word, ps in (("two words", "x"), ("a=b", "x"), ("ok", ""), ("ok", "a/b"), ("ok", "a)b")):

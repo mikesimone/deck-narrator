@@ -230,9 +230,16 @@ rule `Sandale=san-dahl`: every voice says "san-dahl".
 your dictionary and the built-in ones, with what your own voice says and what the built-in
 voices say for each. Pick a voice and press **Play** to hear a word the way a video would say
 it (the word goes through the dictionary exactly as narration does). **Play all shown**
-plays the list in order. The list matches whole words exactly, so a word that shows up here
-but still comes out wrong in a deck is usually a different capitalization in the notes
-(`lopunny` vs `Lopunny`): add a rule for that spelling too.
+plays the list in order. Below the list, **Add or change a word** edits the dictionary without
+opening the file: pick a word (or type a new one), type what your own voice should say, press
+**From the spelling** to work out matching phonemes for the built-in voices, **Try it** to hear
+it in the chosen voice before saving, then **Save**. **Remove** deletes your rule for the word
+(a built-in word goes back to its built-in pronunciation).
+
+**Capitals.** Rules match exactly, so a `Lopunny` rule doesn't touch `lopunny` in the notes.
+**Check pronunciation** catches that: a word your dictionary has only with other capitals is
+listed as "dictionary has it with other capitals", and **Use this** on "as your dictionary says
+Lopunny" saves the same rule for that spelling too.
 
 A starter file is in `test/pronunciations.txt`. You can also keep one file per deck,
 next to the deck:

@@ -338,6 +338,42 @@ def save_rule(path, word, rule):
     return 0
 
 
+def remove_rule(path, word):
+    """Delete word's rule from the dictionary at path (comments and other rules stay).
+    Returns True if there was one."""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    keep = [l for l in lines if not (l.strip() and not l.strip().startswith("#") and "=" in l
+                                     and l.split("=", 1)[0].strip() == word)]
+    if len(keep) == len(lines):
+        return False
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    log(f"Dictionary: {word} removed from {path}")
+    return True
+
+
+def compose_rule(word, said="", phonemes=""):
+    """The dictionary line for word: word=[said](/phonemes/) with phonemes, else word=said.
+    said is what your own voice reads (blank = the word as written); phonemes steer the
+    built-in voices. Raises Fail on input that would break the line."""
+    word, said, phonemes = word.strip(), " ".join(said.split()), phonemes.strip().strip("/").strip()
+    if not word or not WORD_RE.fullmatch(word) or "=" in word:
+        raise Fail(f"{word!r} isn't a single word")
+    if re.search(r"[\[\]()=/#]", said):
+        raise Fail(f"{said!r} isn't a plain respelling (letters and spaces, like Ennt)")
+    if "/" in phonemes or ")" in phonemes or "(" in phonemes:
+        raise Fail(f"{phonemes!r} isn't a usable phoneme string")
+    if phonemes:
+        return f"{word}=[{said or word}](/{phonemes}/)"
+    if not said:
+        raise Fail(f"say how {word} sounds: a respelling, phonemes, or both")
+    return f"{word}={said}"
+
+
 def add_word(path, word, phonemes):
     """Save word=[word](/phonemes/) in the dictionary at path. A respelling already saved for
     your own voice (see say_as) is kept: word=[respelling](/phonemes/)."""
@@ -2100,14 +2136,22 @@ def with_override(text, word, n, phonemes):
     return text[:a] + f"[{text[a:b]}](/{phonemes}/)" + text[b:]
 
 
-def pronunciation_issues(slides):
-    """Words in the slides' scripts that may come out wrong: heteronyms (one spelling, more
-    than one pronunciation, picked from the sentence's grammar), words the lexicon doesn't
-    know (guessed by espeak), and all-capitals words that are spelled out letter by letter.
+def pronunciation_issues(slides, rules=()):
+    """Words in the slides' scripts that may come out wrong: words the dictionary (rules) has
+    in another capitalization only (it matches exactly, so "lopunny" misses a Lopunny rule),
+    heteronyms (one spelling, more than one pronunciation, picked from the sentence's grammar),
+    words the lexicon doesn't know (guessed by espeak), and all-capitals words that are
+    spelled out letter by letter.
     Words already fixed with [word](/phonemes/) are left out. Each issue says where it is
     (slide, word, n = which occurrence of the word in that slide's notes) so fix_word can
     change exactly that one."""
     issues = []
+    table = dict(rules)
+    by_lower = {}
+    builtin = dict(BUILTIN_PRONUNCIATIONS)
+    for w, r in rules:                  # your own rules only: "dos" isn't a mistake for DoS
+        if builtin.get(w) != r:
+            by_lower.setdefault(w.lower(), w)
     for s in slides:
         counts = {}
         for part in s["parts"]:
@@ -2127,8 +2171,16 @@ def pronunciation_issues(slides):
                     in_sentence[key] = in_sentence.get(key, 0) + 1
                     if tk._.rating == 5:                    # an override: already decided
                         continue
+                    rule_word = by_lower.get(key) if word not in table else None
+                    copy = None
                     options = heteronym_options(g2p, word)
-                    if options:
+                    if rule_word:
+                        # the dictionary has it, spelled another way: offer its pronunciation
+                        say, copy = rule_parts(rule_word, table[rule_word])
+                        if copy is None:
+                            copy = (g2p(say)[0] or "").strip()
+                        kind, options = "case", [(copy, f"as your dictionary says {rule_word}")]
+                    elif options:
                         kind = "heteronym"
                     elif key in unknown:
                         kind, options = "unknown", [(tk.phonemes, "best guess")]
@@ -2145,9 +2197,10 @@ def pronunciation_issues(slides):
                     # sentence shares that clip (and its saved copy) instead of making its own.
                     issues.append({
                         "slide": s["number"], "word": word, "n": counts[key], "n_in_sentence": in_sentence[key],
-                        "kind": kind,
+                        "kind": kind, **({"rule_word": rule_word} if rule_word else {}),
                         "voice": part["voice"], "sentence": sentence, "current": tk.phonemes or "",
-                        "options": [{"phonemes": ps, "label": label,
+                        "options": [{"phonemes": ps, "label": label, **({"copy_rule": True} if
+                                                                         rule_word and ps == copy else {}),
                                      "say": sentence if ps == tk.phonemes else
                                      with_override(sentence, word, in_sentence[key], ps)}
                                     for ps, label in options],
@@ -2156,7 +2209,8 @@ def pronunciation_issues(slides):
 
 
 def print_issues(issues):
-    kinds = {"heteronym": "can be said more than one way", "unknown": "not in the dictionary; guessed",
+    kinds = {"case": "in your dictionary with other capitals, so the rule misses it",
+             "heteronym": "can be said more than one way", "unknown": "not in the dictionary; guessed",
              "spelled": "all capitals, so it's spelled out letter by letter"}
     if not issues:
         print("No likely pronunciation problems found.")
@@ -2431,7 +2485,7 @@ def main(argv=None):
         return 0
 
     if args.check_pronunciation:
-        issues = pronunciation_issues(visible)
+        issues = pronunciation_issues(visible, rules)
         if args.json:
             print(json.dumps({"issues": issues}, ensure_ascii=False))
         else:

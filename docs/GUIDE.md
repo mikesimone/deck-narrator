@@ -31,7 +31,8 @@ back to the [README](../README.md). Pronunciation has its own page:
   many words it has. **View and play** opens the whole dictionary (your words and the
   built-in ones) with how your own voice and the built-in voices say each one; pick a voice,
   pick words, and **Play** (or double-click) to hear them exactly as a video will say them.
-  **Play all shown** goes down the list, and **Find** narrows it. **Edit** opens the file in
+  **Play all shown** goes down the list, and **Find** narrows it. **Add or change a word**
+  under the list adds, changes or removes a word right there, with **Try it** to hear it first. **Edit** opens the file in
   Notepad (or your editor); **Reload** in the dictionary window picks up your edits.
 - **Settings** (top right) holds what rarely changes: the pauses, skipping empty slides,
   ignoring animations, keeping temp files, saving to a Desktop folder, which dictionary
