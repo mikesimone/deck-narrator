@@ -612,6 +612,9 @@ class PronunciationReview:
         if not spelling:
             self.status.configure(text="Type how the word should sound first.")
             return
+        if narrate.is_own_voice(issue["voice"]):
+            self.own_voice_custom(iid, issue, spelling, use)
+            return
 
         def done(out):
             ps = next((l for l in reversed(out) if l.strip() and not l.startswith(("Loading", "deck-narrator"))), "")
@@ -625,6 +628,51 @@ class PronunciationReview:
                 say = narrate.with_override(issue["sentence"], issue["word"], issue["n_in_sentence"], ps)
                 self.play(issue, self.say_text(issue, ps, say))
         self.run(["--voice", issue["voice"], "--phonemes", spelling], done, "Working out the phonemes...")
+
+    def own_voice_custom(self, iid, issue, spelling, use):
+        """Your own voice reads spelling, not phonemes: Play says the typed spelling (in the
+        sentence if that's ticked), and Use this saves it as how your own voice says the word."""
+        if re.search(r"[\[\]()=/#]", spelling) or not re.search(r"[A-Za-z]", spelling):
+            self.status.configure(text="Your own voice reads spelling, not phonemes: type plain letters, "
+                                       "like \"lo punny\".")
+            return
+        if not use:
+            text = spelling
+            if self.in_sentence.get():
+                span = narrate.nth_word_span(issue["sentence"], issue["word"], issue["n_in_sentence"])
+                if span:
+                    a, b = span
+                    text = narrate.plain_text(issue["sentence"][:a] + spelling + issue["sentence"][b:])
+            self.play(issue, text)
+            return
+        if issue["kind"] not in self.TO_DICTIONARY:
+            self.status.configure(text=f"{issue['word']} is said more than one way depending on the sentence, so a "
+                                       "spelling for your own voice would change it everywhere. Pick one of the "
+                                       "ways above instead.")
+            return
+        path = self.app.v["pronunciations"].get().strip() or str(narrate.default_dictionary())
+        word = issue["word"]
+        rows, spellings = same_word(self.issues, word, self.TO_DICTIONARY)
+        todo = list(spellings)
+
+        def saved(out):
+            todo.pop(0)
+            if todo:
+                save_next()
+                return
+            for i in rows:
+                self.mark_done(str(i), f"your voice says it as \"{spelling}\"")
+            self.app.v["pronunciations"].set(path)
+            self.app.save_settings()
+            self.app.show_dictionary()
+            self.status.configure(text=f"Saved in your dictionary ({Path(path).name}): your own voice says {word} "
+                                       f"as \"{spelling}\" in every deck.")
+            self.next_open()
+
+        def save_next():
+            self.run(["--pronunciations", path, "--say-as", todo[0], spelling], saved,
+                     f"Saving {todo[0]} in your dictionary...")
+        save_next()
 
     def close(self):
         if self.job:
