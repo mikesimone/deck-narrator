@@ -129,6 +129,11 @@ class Dictionary(unittest.TestCase):
         self.assertEqual(narrate.apply_pronunciations("Zscaler and NGINX.", rules),
                          "[Zscaler](/zˈiskAlɚ/) and [NGINX](/ˈɛnʤɪn ˈɛks/).")
 
+    def test_bracketed_respelling_without_phonemes_is_plain_text(self):
+        self.path.write_text("Sandale=[san-dahl]\nEnt=[Ennt](/ˈɛnt/)\n", encoding="utf-8")
+        rules = narrate.load_pronunciations(self.path)
+        self.assertEqual(rules, [("Sandale", "san-dahl"), ("Ent", "[Ennt](/ˈɛnt/)")])
+
     def test_add_word_refuses_bad_input_and_broken_files(self):
         for word, ps in (("two words", "x"), ("a=b", "x"), ("ok", ""), ("ok", "a/b"), ("ok", "a)b")):
             with self.assertRaises(narrate.Fail):

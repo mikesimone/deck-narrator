@@ -380,6 +380,11 @@ def load_pronunciations(path):
         word, repl = (s.strip() for s in line.split("=", 1))
         if not word:
             raise Fail(f"{path}:{lineno}: empty word")
+        # word=[respelling] with no phonemes after it is a plain respelling, said by every
+        # voice; left as it is, the brackets would reach the voice as text.
+        bare = re.fullmatch(r"\[([^\[\]()]+)\]", repl)
+        if bare:
+            repl = bare.group(1).strip()
         # Whole-word, case-sensitive: "SQL" and "sql" can be told apart.
         rules.append((word, repl))
     return rules
