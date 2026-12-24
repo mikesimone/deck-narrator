@@ -23,7 +23,7 @@ from pathlib import Path
 
 import builds as anim
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 SAMPLE_RATE = 24000          # Kokoro's native output rate
 FPS = 30
 WIDTH, HEIGHT = 1920, 1080
