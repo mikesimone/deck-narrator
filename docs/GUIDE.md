@@ -42,7 +42,8 @@ back to the [README](../README.md). Pronunciation has its own page:
 **Check pronunciation** lists only the words that may come out wrong: words with more than
 one pronunciation (read, record, present, lead...), words that aren't in the voice's
 dictionary (so it guesses), and all-capitals names it would spell out letter by letter
-(OPSWAT). Pick one to see its sentence and each way of saying it, each with **Play**. What
+(OPSWAT). Pick one to see its sentence and each way of saying it, each with **Play**.
+**Play** says just the word; tick **Play it in the sentence** to hear the whole line. What
 **Use this** does depends on the word:
 
 - **A word the voice doesn't know, or spells out:** it's saved in your pronunciation

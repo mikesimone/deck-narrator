@@ -10,7 +10,8 @@ before rendering, and the mistakes worth avoiding.
    would misread, and it hands you a list of those words for your dictionary.
    [Let an AI write your notes](AI-NOTES.md) has a prompt to copy.
 2. **Click Check pronunciation** in Deck Narrator. It lists only the words that may come out
-   wrong. Pick one, **Play** each way of saying it, and click **Use this** on the right one.
+   wrong. Pick one, **Play** each way of saying it (just the word, or tick **Play it in the
+   sentence** for the whole line), and click **Use this** on the right one.
    If none is right, type a spelling that sounds right (`op swat`) under **Sounds like**.
 
 The rest of this page is for doing it by hand, and for the command line.

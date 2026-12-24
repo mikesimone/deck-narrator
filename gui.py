@@ -407,6 +407,7 @@ class PronunciationReview:
         self.job = None
         self.wav = Path(tempfile.gettempdir()) / "deck-narrator-review.wav"
         self.clips = {}         # (voice, text) -> the saved sample's name, kept once Use this picks it
+        self.in_sentence = tk.BooleanVar(value=False)   # Play says just the word unless this is on
         c = app.colors
         w = self.win = tk.Toplevel(app.root)
         w.title(f"{TITLE}: check pronunciation")
@@ -460,7 +461,8 @@ class PronunciationReview:
     def update_header(self):
         left = sum(1 for r in self.tree.get_children() if "done" not in self.tree.item(r, "tags"))
         self.header.configure(text=f"{left} of {len(self.issues)} word(s) still to check in {Path(self.deck).name}. "
-                                   "Pick one and press Play to hear each way. Use this saves a new word in your "
+                                   "Pick one and press Play to hear the word said each way (tick Play it in the sentence to hear "
+                                   "the whole line). Use this saves a new word in your "
                                    "dictionary (every deck, and every other place it's listed here), or a word "
                                    "with two meanings in this deck's notes.")
 
@@ -487,11 +489,14 @@ class PronunciationReview:
         ttk.Label(self.detail, text=f"Slide {issue['slide']} ({issue['voice']}):  {sentence}   "
                                     f"(Use this saves it in {where})",
                   wraplength=660, justify="left").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
-        row = 1
+        ttk.Checkbutton(self.detail, text="Play it in the sentence", variable=self.in_sentence).grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        row = 2
         for o in issue["options"]:
             ttk.Label(self.detail, text=f"/{o['phonemes']}/").grid(row=row, column=0, sticky="w", padx=(0, 8))
             ttk.Label(self.detail, text=o["label"], style="Hint.TLabel").grid(row=row, column=1, sticky="w")
-            ttk.Button(self.detail, text="Play", command=lambda o=o: self.play(issue, o["say"])).grid(
+            ttk.Button(self.detail, text="Play",
+                       command=lambda o=o: self.play(issue, self.say_text(issue, o["phonemes"], o["say"]))).grid(
                 row=row, column=2, padx=3, pady=1)
             ttk.Button(self.detail, text="Use this", command=lambda o=o: self.use(sel[0], issue, o["phonemes"])).grid(
                 row=row, column=3, padx=3, pady=1)
@@ -532,6 +537,13 @@ class PronunciationReview:
         if self.job and self.job.pump():
             self.win.after(100, self.poll)
 
+    def say_text(self, issue, phonemes, sentence_say):
+        """What Play says: just the word said this way, or with Play it in the sentence ticked,
+        the slide's sentence with the word said this way."""
+        if self.in_sentence.get() and sentence_say:
+            return sentence_say
+        return f"[{issue['word']}](/{phonemes}/)"
+
     def play(self, issue, text):
         def done(out):
             name = next((l.split(" saved as ", 1)[1].strip() for l in out if l.startswith("Sample saved as ")), None)
@@ -548,9 +560,10 @@ class PronunciationReview:
     def keep_clip(self, issue, phonemes):
         """The clip played for the chosen way of saying it stays saved for good."""
         say = next((o["say"] for o in issue["options"] if o["phonemes"] == phonemes), None)
-        name = self.clips.get((issue["voice"], say))
-        if name:
-            narrate.keep_sample(name)
+        for text in (say, f"[{issue['word']}](/{phonemes}/)"):
+            name = self.clips.get((issue["voice"], text))
+            if name:
+                narrate.keep_sample(name)
 
     def use(self, iid, issue, phonemes):
         self.keep_clip(issue, phonemes)
@@ -610,7 +623,7 @@ class PronunciationReview:
                 self.use(iid, issue, ps)
             else:
                 say = narrate.with_override(issue["sentence"], issue["word"], issue["n_in_sentence"], ps)
-                self.play(issue, say or spelling)
+                self.play(issue, self.say_text(issue, ps, say))
         self.run(["--voice", issue["voice"], "--phonemes", spelling], done, "Working out the phonemes...")
 
     def close(self):
