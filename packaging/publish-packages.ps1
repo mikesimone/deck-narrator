@@ -46,10 +46,15 @@ function Fill([string]$text) {
         Replace("__PRODUCTCODE__", $productCode).Replace("__DATE__", (Get-Date -Format "yyyy-MM-dd"))
 }
 
-# winget: the three manifests, without our template comments.
+# winget: the three manifests, without our template comments, each starting with the schema
+# header wingetcreate requires ("Schema header not found" otherwise).
 foreach ($f in Get-ChildItem "$here\winget\*.yaml") {
     $lines = (Fill (Get-Content $f -Raw)) -split "`r?`n" | Where-Object { $_ -notmatch '^#' }
-    [IO.File]::WriteAllText("$out\winget\$($f.Name)", (($lines -join "`n").TrimEnd() + "`n"))
+    $type = ($lines | Where-Object { $_ -match '^ManifestType:\s*(\S+)' } | Select-Object -First 1) -replace '^ManifestType:\s*', ''
+    $ver = ($lines | Where-Object { $_ -match '^ManifestVersion:\s*(\S+)' } | Select-Object -First 1) -replace '^ManifestVersion:\s*', ''
+    if (-not $type -or -not $ver) { throw "$($f.Name) has no ManifestType or ManifestVersion" }
+    $header = "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$($type.Trim()).$($ver.Trim()).schema.json"
+    [IO.File]::WriteAllText("$out\winget\$($f.Name)", $header + "`n" + (($lines -join "`n").Trim() + "`n"))
 }
 if (Select-String -Path "$out\winget\*.yaml" -Pattern "__[A-Z0-9]+__" -Quiet) { throw "a winget placeholder wasn't filled in" }
 
@@ -76,6 +81,10 @@ if ($TestInstall) {
 }
 
 if ($Submit) {
+    if ($env:CHOCO_API_KEY) {
+        & choco push $nupkg --source "https://push.chocolatey.org/" --api-key $env:CHOCO_API_KEY --limit-output
+        if ($LASTEXITCODE) { throw "choco push failed: $LASTEXITCODE" }
+    } else { Write-Host "Chocolatey: built, not pushed (no CHOCO_API_KEY)" }
     $listed = $true
     if ($env:WINGET_TOKEN) {
         $gh = @{ Authorization = "Bearer $env:WINGET_TOKEN"; Accept = "application/vnd.github+json" }
@@ -107,9 +116,5 @@ if ($Submit) {
             Write-Host "winget: CLA agree posted on $($pr.html_url)"
         } catch { Write-Warning "winget: PR opened, but posting the CLA agree comment failed: $_" }
     } else { Write-Host "winget: built, not submitted (no WINGET_TOKEN)" }
-    if ($env:CHOCO_API_KEY) {
-        & choco push $nupkg --source "https://push.chocolatey.org/" --api-key $env:CHOCO_API_KEY --limit-output
-        if ($LASTEXITCODE) { throw "choco push failed: $LASTEXITCODE" }
-    } else { Write-Host "Chocolatey: built, not pushed (no CHOCO_API_KEY)" }
 }
 Get-ChildItem "$out\winget" | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName | Write-Host }
