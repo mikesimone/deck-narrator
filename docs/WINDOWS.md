@@ -2,7 +2,7 @@
 
 Pick **one** way to install. If you're not sure, use the first one.
 
-- [With Chocolatey (best)](#with-chocolatey-best)
+- [With winget or Chocolatey (best)](#with-winget-or-chocolatey-best)
 - [With the installer](#with-the-installer)
 - [Drawing the slides: PowerPoint or LibreOffice](#drawing-the-slides-powerpoint-or-libreoffice)
 - [Standalone zip (no install)](#standalone-zip-no-install)
@@ -13,10 +13,19 @@ Once it's installed, open **Deck Narrator** from the Start menu, click **Browse.
 your PowerPoint file, and click **Make video**. The video is saved next to the deck.
 [Using Deck Narrator](GUIDE.md) explains the rest.
 
-## With Chocolatey (best)
+## With winget or Chocolatey (best)
 
 One command installs the same installer as below, checks its SHA-256, and skips the
-SmartScreen "Windows protected your PC" step. In an admin PowerShell:
+SmartScreen "Windows protected your PC" step. winget comes with Windows 10 and 11, so in
+PowerShell:
+
+```powershell
+winget install MikeSimone.DeckNarrator
+```
+
+`winget upgrade MikeSimone.DeckNarrator` updates it later.
+
+If you use Chocolatey instead, in an admin PowerShell:
 
 ```powershell
 choco install deck-narrator
@@ -24,9 +33,6 @@ choco install deck-narrator
 
 `choco upgrade deck-narrator` updates it later. No Chocolatey yet? It's a one-line install
 from [chocolatey.org/install](https://chocolatey.org/install).
-
-winget (`winget install MikeSimone.DeckNarrator`) will work the same way once Microsoft
-accepts the package.
 
 ## With the installer
 
@@ -93,7 +99,8 @@ first real run doesn't stall. Details: [What gets installed](REFERENCE.md#what-g
 
 The installed app checks GitHub once a day for a new version (you can turn this off in
 **Settings**). When there is one, an **Update to x.y.z** button appears at the top; click it
-and it installs the new version and reopens. With Chocolatey, `choco upgrade deck-narrator`
-does the same.
+and it installs the new version and reopens. `winget upgrade MikeSimone.DeckNarrator` or
+`choco upgrade deck-narrator` does the same.
 
-Uninstall from **Settings > Apps** (or `choco uninstall deck-narrator`).
+Uninstall from **Settings > Apps** (or `winget uninstall MikeSimone.DeckNarrator`, or
+`choco uninstall deck-narrator`).
