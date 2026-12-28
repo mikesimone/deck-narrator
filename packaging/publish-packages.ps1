@@ -82,8 +82,13 @@ if ($TestInstall) {
 
 if ($Submit) {
     if ($env:CHOCO_API_KEY) {
-        & choco push $nupkg --source "https://push.chocolatey.org/" --api-key $env:CHOCO_API_KEY --limit-output
-        if ($LASTEXITCODE) { throw "choco push failed: $LASTEXITCODE" }
+        $pushed = & choco push $nupkg --source "https://push.chocolatey.org/" --api-key $env:CHOCO_API_KEY --limit-output 2>&1
+        $pushed | Write-Host
+        if ($LASTEXITCODE) {
+            # A re-run for the same version (say, after a winget failure) finds it already there.
+            if ("$pushed" -match "already exists|409|Conflict") { Write-Host "Chocolatey: $Version was already pushed" }
+            else { throw "choco push failed: $LASTEXITCODE" }
+        }
     } else { Write-Host "Chocolatey: built, not pushed (no CHOCO_API_KEY)" }
     $listed = $true
     if ($env:WINGET_TOKEN) {
@@ -98,6 +103,17 @@ if ($Submit) {
         & curl.exe -L --fail --retry 3 -s -o $wc "https://aka.ms/wingetcreate/latest"
         if ($LASTEXITCODE) { throw "couldn't download wingetcreate" }
         $env:WINGET_CREATE_GITHUB_TOKEN = $env:WINGET_TOKEN     # read from the environment, so it's never on a command line
+        # wingetcreate branches off the token account's fork; bring its master up to date first,
+        # since wingetcreate's own sync gives up on a fork that's far behind.
+        $me = (Invoke-RestMethod -Headers $gh "https://api.github.com/user").login
+        try {
+            $r = Invoke-RestMethod -Method Post -Headers $gh -ContentType "application/json" `
+                -Uri "https://api.github.com/repos/$me/winget-pkgs/merge-upstream" -Body '{"branch":"master"}'
+            Write-Host "winget: fork $me/winget-pkgs synced ($($r.merge_type)): $($r.message)"
+        } catch {
+            $detail = $_.ErrorDetails.Message
+            Write-Warning "winget: syncing fork $me/winget-pkgs failed: $([int]$_.Exception.Response.StatusCode) $detail"
+        }
         $title = "New version: MikeSimone.DeckNarrator version $Version"
         & $wc submit --prtitle $title "$out\winget"
         if ($LASTEXITCODE) { throw "wingetcreate submit failed: $LASTEXITCODE" }
