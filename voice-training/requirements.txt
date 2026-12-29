@@ -5,7 +5,7 @@ nvidia-cudnn-cu12==9.10.2.21   # Windows: torch bundles its own; ctranslate2 (fa
 nvidia-cublas-cu12==12.8.4.1
 librosa==0.11.0
 soundfile>=0.13
-scipy>=1.13
+scipy>=1.18.1
 numpy<2
 jiwer==4.0.0
 pyworld==0.3.5
